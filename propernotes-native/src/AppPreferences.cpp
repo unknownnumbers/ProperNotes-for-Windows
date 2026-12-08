@@ -123,9 +123,8 @@ QJsonObject generalPreferencesJson(const AppPreferenceValues& values)
 void inheritDefaultFields(QJsonObject& values, const QJsonObject& source, const QJsonObject& defaults,
                           const QStringList& excluded = {})
 {
-    for (auto it = defaults.cbegin(); it != defaults.cend(); ++it) {
-        const QString key = it.key();
-        const QJsonValue defaultValue = it.value();
+    for (const auto& key : defaults.keys()) {
+        const auto defaultValue = defaults.value(key);
         const auto sourceValue = source.value(key);
         if (!excluded.contains(key) && values.value(key) == defaultValue && sourceValue != defaultValue)
             values.insert(key, sourceValue);
