@@ -54,12 +54,13 @@ public:
     QString resolveDirectory(const QString& stored) const;
     QString normalizeDirectory(const QString& selected) const;
     static bool validate(const AppPreferenceValues& values, QString* error = nullptr);
+    static QStringList olderPortableDirectories(const QString& applicationDirectory);
 
 private:
     bool readCurrent(bool* exists, QByteArray* bytes, QString* error) const;
     bool parseValues(const QByteArray& bytes, AppPreferenceValues& values, QString* error,
                      int* schema = nullptr) const;
-    bool seedFavorites(AppPreferenceValues& values) const;
+    bool seedPreferences(AppPreferenceValues& values) const;
     bool baselineUnchanged(QString* error) const;
     QString m_applicationDirectory;
     QString m_applicationDirectoryAlias;

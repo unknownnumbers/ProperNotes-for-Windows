@@ -4,6 +4,17 @@ Original explanatory text: CC BY-SA 4.0. See COPYRIGHT.md.
 
 ## English (en)
 
+### Carrying settings to a new version
+
+Keep the original names of your old and new portable folders and place them in
+the same parent folder. When the new version starts with no settings file, it
+inherits the older application's settings and saves a copy in its own folder.
+When upgrading from versions that could carry over favorites alone, default
+values can be filled from earlier customized settings. Existing settings in the
+new folder take precedence. The session-restore switch can also carry over.
+Backup preferences carry over with the default `Backups` location relative to
+the new program folder. Existing backup files stay in their original locations.
+
 ### Outline and quick page editing
 
 Use the navigation sidebar button on the left to show or hide the sidebar.
@@ -24,9 +35,7 @@ In the favorites bar, right-click Select/Move or click its ellipsis to choose
 Rectangle or Lasso. You can also switch under Edit → Annotation Selection.
 Drag a freehand loop to select annotations that are inside it or touch it.
 Open the favorites bar's plus menu to use Lasso directly or pin it as a
-separate favorite. On first launch from a new version folder with no settings,
-ProperNotes can bring over favorites and toolbar placement from an older
-version in the same parent folder.
+separate favorite.
 
 ### Blank PDFs and paper styles
 
@@ -328,6 +337,10 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 ## Traditional Chinese (zh-TC)
 
+### 升級時沿用設定
+
+保留新舊版便攜目錄原名，並將它們放在同一父目錄。新版尚未有設定檔時，首次開啟會沿用舊版的應用程式設定並儲存至新版目錄。從僅能沿用收藏的舊版升級時，可用更早的自訂設定補齊預設項目。新版已有的設定優先。啟動時恢復標籤的開關也會沿用。預設 `Backups` 對應新版目錄，備份檔留在原處。
+
 ### 目錄與快速頁面操作
 
 用左側的導航側欄圖示開啟或收起側欄，在「目錄」「頁面」「批注」間切換。目錄可為目前頁新增標題，點擊跳頁，右鍵重新命名或刪除。拖曳到項目上方或下方調序，拖至項目上成為子項，拖到空白處移至最上層。
@@ -335,7 +348,7 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 頁面縮圖右鍵可在前後插頁、改紙張或刪頁，側欄和全螢幕預覽都可捲到最後一頁下方按「＋」加頁。快速插頁採用「設定 → 閱讀與會話 → 插入空白頁的預設紙張」。可用 Ctrl+Z／Ctrl+Y 復原或重做目錄、頁面與批注修改，再儲存到 PDF。
 
 在收藏列右鍵點擊「選取／移動」，或點選它的「⋯」，可切換矩形與套索。沿批注畫一圈，圈內或碰到圈邊的批注會被選取。
-也可在收藏列點「＋」，選「套索圈選」直接使用或加入工具列。新版尚未有設定時，首次開啟可從同一父目錄下舊版的便攜目錄沿用收藏和工具列配置。
+也可在收藏列點「＋」，選「套索圈選」直接使用或加入工具列。
 
 ### 空白 PDF 與紙張樣式
 
@@ -451,6 +464,10 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 
 ## Simplified Chinese (zh-SC)
 
+### 升级时继承设置
+
+保留新旧便携版的原目录名，把它们放在同一个父目录下。新版没有设置文件时，首次打开会继承旧版的应用设置，并存进新版目录。从只能继承收藏的旧版升级时，程序可以用更早的自定义设置补齐默认项。新版已有的设置优先。启动时恢复标签的开关也会继承。备份设置随之继承，默认 `Backups` 对应新版目录，已有备份文件留在原处。
+
 ### 目录与快捷页面操作
 
 用左侧的导航侧栏图标打开或收起侧栏，在「目录」「页面」「批注」间切换。目录可为当前页添加标题，点击跳页，右键重命名或删除。拖到条目上方或下方可调整顺序，拖到条目上成为子项，拖到空白区域移到顶层。
@@ -458,7 +475,7 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 右键页面缩略图可在前后插页、修改纸张样式或删除。侧栏和全屏预览都能滚到最后一页下方点「＋」追加。快捷插页使用「设置 → 阅读与会话 → 插入空白页的默认纸张」，尺寸沿用相邻页，超出支持范围时使用 A4。用 Ctrl+Z／Ctrl+Y 撤销或重做目录、页面和批注修改，保存后写入 PDF。
 
 右键收藏栏上的选择工具，或点它的「···」，可切换矩形框选和套索圈选，也可以从「编辑 → 批注选择方式」切换。沿想选的批注画一圈，圈内或碰到圈边的批注会被选中。按住 Shift 可追加到已有选区。
-也可在收藏栏点「＋」，选「套索圈选」直接使用或加入工具栏。新版尚无设置时，首次打开可从同一父目录下的旧版便携目录继承收藏和工具栏配置。
+也可在收藏栏点「＋」，选「套索圈选」直接使用或加入工具栏。
 
 ### 空白 PDF 与纸张样式
 

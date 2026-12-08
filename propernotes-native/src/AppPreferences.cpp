@@ -23,7 +23,8 @@ namespace propernotes {
 namespace {
 constexpr qint64 MaximumSettingsBytes = 256 * 1024;
 constexpr int MaximumRoots = 32;
-constexpr int SettingsSchemaVersion = 17;
+constexpr int FullProfileSchemaVersion = 18;
+constexpr int SettingsSchemaVersion = FullProfileSchemaVersion;
 constexpr int MaximumSeedSources = 64;
 
 using PortableVersion = std::array<int, 4>;
@@ -89,6 +90,74 @@ bool plainParents(const QString& path, QString* error)
     }
     return true;
 }
+
+QString settingsPath(const QString& directory)
+{
+    return QDir(directory).filePath(QStringLiteral("propernotes-native-settings.json"));
+}
+
+QJsonObject generalPreferencesJson(const AppPreferenceValues& values)
+{
+    QJsonArray directories;
+    for (const auto& path : values.backupDirectories)
+        directories.append(path);
+    const QJsonObject backup{{QStringLiteral("intervalMinutes"), values.backupIntervalMinutes},
+                             {QStringLiteral("retainCount"), values.backupRetainCount},
+                             {QStringLiteral("directory"), values.backupDirectory},
+                             {QStringLiteral("knownDirectories"), directories}};
+    const QJsonObject controlsHideDelay{{QStringLiteral("uniform"), values.uniformControlsHideDelay},
+                                         {QStringLiteral("commonMs"), values.controlsHideDelayMs},
+                                         {QStringLiteral("viewHistoryMs"), values.viewHistoryHideDelayMs},
+                                         {QStringLiteral("editHistoryMs"), values.editHistoryHideDelayMs},
+                                         {QStringLiteral("zoomMs"), values.zoomControlsHideDelayMs}};
+    return {{QStringLiteral("theme"), values.theme}, {QStringLiteral("sidebarVisible"), values.sidebarVisible},
+            {QStringLiteral("sidebarWidth"), values.sidebarWidth},
+            {QStringLiteral("penColor"), values.penColor.name(QColor::HexRgb)}, {QStringLiteral("penWidthPt"), values.penWidthPt},
+            {QStringLiteral("backup"), backup}, {QStringLiteral("tools"), toolPreferencesJson(values.tools)},
+            {QStringLiteral("editTextMarkups"), values.editTextMarkups},
+            {QStringLiteral("lassoSelection"), values.lassoSelection},
+            {QStringLiteral("defaultPaperStyle"), int(values.defaultPaperStyle)},
+            {QStringLiteral("controlsHideDelay"), controlsHideDelay}};
+}
+
+void inheritDefaultFields(QJsonObject& values, const QJsonObject& source, const QJsonObject& defaults,
+                          const QStringList& excluded = {})
+{
+    for (auto it = defaults.cbegin(); it != defaults.cend(); ++it) {
+        const QString key = it.key();
+        const QJsonValue defaultValue = it.value();
+        const auto sourceValue = source.value(key);
+        if (!excluded.contains(key) && values.value(key) == defaultValue && sourceValue != defaultValue)
+            values.insert(key, sourceValue);
+    }
+}
+
+void mergeLegacyGeneral(QJsonObject& values, const AppPreferenceValues& source, const QJsonObject& defaults, int schema)
+{
+    auto sourceJson = generalPreferencesJson(source);
+    const auto hideDelay = QStringLiteral("controlsHideDelay");
+    if (schema >= 10 && schema < 14 && source.controlsHideDelayMs == 3000)
+        sourceJson.insert(hideDelay, defaults.value(hideDelay)); // The older integer-second default was 3 seconds.
+    const auto tools = QStringLiteral("tools");
+    inheritDefaultFields(values, sourceJson, defaults, {tools});
+
+    auto toolValues = values.value(tools).toObject();
+    const auto toolSource = sourceJson.value(tools).toObject();
+    const auto toolDefaults = defaults.value(tools).toObject();
+    const auto pressureEnabled = QStringLiteral("pressureEnabled");
+    const auto pressureSensitivity = QStringLiteral("pressureSensitivity");
+    const auto shapes = QStringLiteral("shapes");
+    inheritDefaultFields(toolValues, toolSource, toolDefaults, {pressureEnabled, pressureSensitivity, shapes});
+    if (toolValues.value(pressureEnabled) == toolDefaults.value(pressureEnabled) &&
+        toolValues.value(pressureSensitivity) == toolDefaults.value(pressureSensitivity)) {
+        toolValues.insert(pressureEnabled, toolSource.value(pressureEnabled));
+        toolValues.insert(pressureSensitivity, toolSource.value(pressureSensitivity));
+    }
+    auto shapeValues = toolValues.value(shapes).toObject();
+    inheritDefaultFields(shapeValues, toolSource.value(shapes).toObject(), toolDefaults.value(shapes).toObject());
+    toolValues.insert(shapes, shapeValues);
+    values.insert(tools, toolValues);
+}
 } // namespace
 
 AppPreferences::AppPreferences(QString applicationDirectory)
@@ -97,7 +166,7 @@ AppPreferences::AppPreferences(QString applicationDirectory)
 
 QString AppPreferences::filePath() const
 {
-    return QDir(m_applicationDirectory).filePath(QStringLiteral("propernotes-native-settings.json"));
+    return settingsPath(m_applicationDirectory);
 }
 
 QString AppPreferences::resolveDirectory(const QString& stored) const
@@ -185,7 +254,7 @@ bool AppPreferences::load()
     if (!m_baselineExists) {
         m_writable = true;
         AppPreferenceValues seeded;
-        const bool inherited = seedFavorites(seeded);
+        const bool inherited = seedPreferences(seeded);
         if (inherited && save(seeded)) return true;
 
         // An instance may have created the settings file while we found a seed.
@@ -317,13 +386,14 @@ bool AppPreferences::parseValues(const QByteArray& bytes, AppPreferenceValues& v
     return true;
 }
 
-bool AppPreferences::seedFavorites(AppPreferenceValues& values) const
+QStringList AppPreferences::olderPortableDirectories(const QString& applicationDirectory)
 {
-    const QFileInfo current(m_applicationDirectory);
+    const QFileInfo current(QDir::cleanPath(applicationDirectory));
     const auto currentVersion = portableVersion(current.fileName());
-    if (!currentVersion || !sameDirectory(m_applicationDirectory, QFileInfo(m_applicationDirectoryAlias).absoluteFilePath()) ||
-        !plainParents(QDir(m_applicationDirectoryAlias).filePath(QFileInfo(filePath()).fileName()), nullptr))
-        return false;
+    const auto absolutePath = current.absoluteFilePath();
+    if (!currentVersion || !current.isDir() || !sameDirectory(current.canonicalFilePath(), absolutePath) ||
+        !plainParents(settingsPath(absolutePath), nullptr))
+        return {};
 
     const QFileInfoList entries = current.dir().entryInfoList(
         {QStringLiteral("ProperNotes-for-Windows-*-native-preview.*-win-x64")},
@@ -331,17 +401,31 @@ bool AppPreferences::seedFavorites(AppPreferenceValues& values) const
     QVector<std::pair<PortableVersion, QString>> sources;
     for (const auto& entry : entries) {
         const auto version = portableVersion(entry.fileName());
-        if (version && *version < *currentVersion && !entry.isSymLink() && !entry.isJunction())
-            sources.append({*version, entry.absoluteFilePath()});
+        if (!version || !(*version < *currentVersion) || entry.isSymLink() || entry.isJunction()) continue;
+        const auto sourcePath = entry.absoluteFilePath();
+        if (sameDirectory(entry.canonicalFilePath(), sourcePath)) sources.append({*version, sourcePath});
     }
     std::sort(sources.begin(), sources.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    QStringList directories;
+    directories.reserve(sources.size());
+    for (const auto& source : sources) directories.append(source.second);
+    return directories;
+}
 
-    const auto defaultTools = favoriteToolsJson(defaultFavoriteTools());
-    std::optional<AppPreferenceValues> seed;
+bool AppPreferences::seedPreferences(AppPreferenceValues& values) const
+{
+    const AppPreferenceValues defaults;
+    const auto defaultGeneral = generalPreferencesJson(defaults);
+    const auto defaultTools = favoriteToolsJson(defaults.favorites);
+    auto legacyGeneral = defaultGeneral;
+    std::optional<AppPreferenceValues> legacyFallback;
+    std::optional<AppPreferenceValues> favoriteSeed;
+    bool customFavorites = false;
     int checked = 0;
+    const auto sources = olderPortableDirectories(m_applicationDirectoryAlias);
     for (const auto& source : sources) {
-        const AppPreferences previous(source.second);
-        if (!sameDirectory(previous.m_applicationDirectory, source.second)) continue;
+        const AppPreferences previous(source);
+        if (!sameDirectory(previous.m_applicationDirectory, source)) continue;
         const QFileInfo file(previous.filePath());
         if (!file.isFile() || file.isSymLink() || file.isJunction()) continue;
         if (checked++ >= MaximumSeedSources) break;
@@ -350,19 +434,46 @@ bool AppPreferences::seedFavorites(AppPreferenceValues& values) const
         AppPreferenceValues candidate;
         int schema = 0;
         if (!previous.readCurrent(&exists, &bytes, nullptr) || !exists ||
-            !previous.parseValues(bytes, candidate, nullptr, &schema) || schema < 3)
+            !previous.parseValues(bytes, candidate, nullptr, &schema))
             continue;
-        // A newer untouched built-in list should not bury a customized list.
-        // An intentionally cleared list differs from the built-in presets.
-        if (favoriteToolsJson(candidate.favorites) != defaultTools) {
-            seed = std::move(candidate);
-            break;
+        // An absolute directory can resolve to the new folder's Backups alias.
+        // Keep one registry entry when that happens after moving the profile.
+        candidate.backupDirectory = normalizeDirectory(candidate.backupDirectory);
+        QStringList roots;
+        for (const auto& directory : candidate.backupDirectories) {
+            const auto normalized = normalizeDirectory(directory);
+            if (!roots.contains(normalized, Qt::CaseInsensitive)) roots.append(normalized);
         }
-        if (!seed) seed = std::move(candidate);
+        candidate.backupDirectories = std::move(roots);
+        if (!validate(candidate)) continue;
+        // A full-profile version can intentionally restore defaults. Read it as
+        // one profile, without filling those settings from unrelated versions.
+        if (schema >= FullProfileSchemaVersion) {
+            values = std::move(candidate);
+            return true;
+        }
+        // Legacy versions could seed favorites alone, leaving other fields at
+        // defaults. Fill each general setting from its first customized source.
+        mergeLegacyGeneral(legacyGeneral, candidate, defaultGeneral, schema);
+        if (!legacyFallback) legacyFallback = candidate;
+        if (!customFavorites && schema >= 3) {
+            customFavorites = favoriteToolsJson(candidate.favorites) != defaultTools;
+            if (!favoriteSeed || customFavorites) favoriteSeed = std::move(candidate);
+        }
     }
-    if (!seed) return false;
-    values.favorites = std::move(seed->favorites);
-    values.favoritesBar = std::move(seed->favoritesBar);
+    if (!legacyFallback) return false;
+    values = std::move(*legacyFallback);
+    if (favoriteSeed) {
+        values.favorites = std::move(favoriteSeed->favorites);
+        values.favoritesBar = std::move(favoriteSeed->favoritesBar);
+    }
+    legacyGeneral.insert(QStringLiteral("schemaVersion"), SettingsSchemaVersion);
+    legacyGeneral.insert(QStringLiteral("favorites"), favoriteToolsJson(values.favorites));
+    legacyGeneral.insert(QStringLiteral("favoritesBar"), favoritesBarJson(values.favoritesBar));
+    const auto combined = QJsonDocument(legacyGeneral).toJson(QJsonDocument::Compact);
+    AppPreferenceValues verified;
+    if (combined.size() <= MaximumSettingsBytes && parseValues(combined, verified, nullptr))
+        values = std::move(verified);
     return true;
 }
 
@@ -394,28 +505,10 @@ bool AppPreferences::save(const AppPreferenceValues& requested)
         return fail(&m_error, QStringLiteral("另一个程序正在写设置；本次未保存。"));
     if (!baselineUnchanged(&m_error))
         return false;
-    QJsonArray directories;
-    for (const QString& path : candidate.backupDirectories)
-        directories.append(path);
-    QJsonObject backup{{QStringLiteral("intervalMinutes"), candidate.backupIntervalMinutes},
-                       {QStringLiteral("retainCount"), candidate.backupRetainCount},
-                       {QStringLiteral("directory"), candidate.backupDirectory},
-                       {QStringLiteral("knownDirectories"), directories}};
-    const QJsonObject controlsHideDelay{{QStringLiteral("uniform"), candidate.uniformControlsHideDelay},
-                                       {QStringLiteral("commonMs"), candidate.controlsHideDelayMs},
-                                       {QStringLiteral("viewHistoryMs"), candidate.viewHistoryHideDelayMs},
-                                       {QStringLiteral("editHistoryMs"), candidate.editHistoryHideDelayMs},
-                                       {QStringLiteral("zoomMs"), candidate.zoomControlsHideDelayMs}};
-    const QJsonObject root{{QStringLiteral("schemaVersion"), SettingsSchemaVersion}, {QStringLiteral("theme"), candidate.theme},
-                           {QStringLiteral("sidebarVisible"), candidate.sidebarVisible}, {QStringLiteral("sidebarWidth"), candidate.sidebarWidth},
-                           {QStringLiteral("penColor"), candidate.penColor.name(QColor::HexRgb)}, {QStringLiteral("penWidthPt"), candidate.penWidthPt},
-                           {QStringLiteral("backup"), backup}, {QStringLiteral("tools"), toolPreferencesJson(candidate.tools)},
-                           {QStringLiteral("editTextMarkups"), candidate.editTextMarkups},
-                           {QStringLiteral("lassoSelection"), candidate.lassoSelection},
-                           {QStringLiteral("defaultPaperStyle"), int(candidate.defaultPaperStyle)},
-                           {QStringLiteral("controlsHideDelay"), controlsHideDelay},
-                           {QStringLiteral("favorites"),favoriteToolsJson(candidate.favorites)},
-                           {QStringLiteral("favoritesBar"),favoritesBarJson(candidate.favoritesBar)}};
+    auto root = generalPreferencesJson(candidate);
+    root.insert(QStringLiteral("schemaVersion"), SettingsSchemaVersion);
+    root.insert(QStringLiteral("favorites"), favoriteToolsJson(candidate.favorites));
+    root.insert(QStringLiteral("favoritesBar"), favoritesBarJson(candidate.favoritesBar));
     const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
     if (bytes.size() > MaximumSettingsBytes)
         return fail(&m_error, QStringLiteral("设置内容超过当前大小上限，未保存。"));

@@ -9,7 +9,7 @@ param(
     [Parameter(Mandatory = $true)][string]$QtRoot,
     [Parameter(Mandatory = $true)][string]$QtSourceDirectory,
     [Parameter(Mandatory = $true)][string]$ArtifactDirectory,
-    [string]$PackageName = 'ProperNotes-for-Windows-0.3.24-native-preview.1-win-x64'
+    [string]$PackageName = 'ProperNotes-for-Windows-0.3.25-native-preview.1-win-x64'
 )
 
 Set-StrictMode -Version Latest

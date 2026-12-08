@@ -52,8 +52,8 @@ using RecentEntry = WorkspaceRecentEntry;
 using ReadingEntry = WorkspaceReadingEntry;
 
 // A single file worker owns each instance. This store never opens, changes or
-// deletes a listed PDF/backup. A failed load is write-protected until a later
-// successful explicit reload. Save failures leave values/baseline unchanged.
+// deletes a listed PDF/backup. An unreadable or invalid workspace is protected
+// from writes until reloaded. Save failures leave values/baseline unchanged.
 class WorkspaceStore final {
 public:
     static constexpr int MaximumRecent = 100;
@@ -93,8 +93,11 @@ public:
 
 private:
     bool readCurrent(bool* exists, QByteArray* bytes, QString* error) const;
+    bool loadExisting(const QByteArray& bytes);
+    bool inheritSessionOption();
     bool baselineUnchanged(QString* error) const;
     QString m_applicationDirectory;
+    QString m_applicationDirectoryAlias;
     WorkspaceValues m_values;
     QByteArray m_baselineHash;
     bool m_baselineExists = false;

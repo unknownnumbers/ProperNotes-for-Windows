@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "WorkspaceStore.h"
+#include "AppPreferences.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -21,6 +22,7 @@ namespace propernotes {
 namespace {
 constexpr auto Format = "ProperNotes.NativeWorkspace";
 constexpr int Version = 1;
+constexpr int MaximumSeedSources = 64;
 constexpr qsizetype MaximumPathLength = 4096;
 constexpr qint64 MaximumExactInteger = 9'007'199'254'740'991LL;
 
@@ -209,7 +211,8 @@ WorkspaceValues normalizedValues(WorkspaceValues values)
 } // namespace
 
 WorkspaceStore::WorkspaceStore(QString applicationDirectory)
-    : m_applicationDirectory(QFileInfo(applicationDirectory).canonicalFilePath()) {}
+    : m_applicationDirectory(QFileInfo(applicationDirectory).canonicalFilePath()),
+      m_applicationDirectoryAlias(QDir::cleanPath(std::move(applicationDirectory))) {}
 
 QString WorkspaceStore::filePath() const
 {
@@ -411,10 +414,51 @@ bool WorkspaceStore::load()
     QByteArray bytes;
     if (!readCurrent(&m_baselineExists, &bytes, &m_error)) return false;
     m_baselineHash = m_baselineExists ? digest(bytes) : QByteArray();
-    if (!m_baselineExists) {
-        m_writable = true;
-        return true;
+    if (m_baselineExists) return loadExisting(bytes);
+
+    m_writable = true;
+    if (!inheritSessionOption() || save(m_values)) return true;
+
+    // A different instance may have created a workspace while we read the old one.
+    const QString writeError = m_error;
+    m_error.clear();
+    if (!readCurrent(&m_baselineExists, &bytes, &m_error)) {
+        m_values = {};
+        m_writable = false;
+        return false;
     }
+    if (m_baselineExists) {
+        m_values = {};
+        m_writable = false;
+        m_baselineHash = digest(bytes);
+        return loadExisting(bytes);
+    }
+    m_error = QStringLiteral("会话恢复设置已临时沿用，尚未保存。") + writeError;
+    return false;
+}
+
+bool WorkspaceStore::inheritSessionOption()
+{
+    int checked = 0;
+    for (const QString& directory : AppPreferences::olderPortableDirectories(m_applicationDirectoryAlias)) {
+        WorkspaceStore source(directory);
+        if (source.m_applicationDirectory.compare(QDir::cleanPath(directory), Qt::CaseInsensitive) != 0)
+            continue;
+        const QFileInfo file(source.filePath());
+        if (!file.isFile() || file.isSymLink() || file.isJunction()) continue;
+        if (checked++ >= MaximumSeedSources) break;
+        bool exists = false;
+        QByteArray bytes;
+        if (source.readCurrent(&exists, &bytes, nullptr) && exists && source.loadExisting(bytes)) {
+            m_values.restoreEnabled = source.m_values.restoreEnabled;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool WorkspaceStore::loadExisting(const QByteArray& bytes)
+{
     QJsonParseError parse;
     const auto document = QJsonDocument::fromJson(bytes, &parse);
     if (parse.error != QJsonParseError::NoError || !document.isObject())

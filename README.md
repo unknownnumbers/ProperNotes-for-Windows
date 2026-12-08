@@ -8,6 +8,8 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
+0.3.25 carries over all application preferences when upgrading from a sibling portable installation. 原生 0.3.25 升級時可沿用同一父目錄下舊版的完整應用程式設定。原生 0.3.25 升级时可沿用同一父目录下旧版的完整应用设置。
+
 0.3.24 places the add-page button after the last thumbnail, leaves space below the final row in the full-screen overview, makes Lasso a favorite, and carries over favorites on first launch from a sibling upgrade folder. 原生 0.3.24 將加頁按鈕放在最後一張縮圖後方，末列留空。套索可加入收藏，新版首次開啟可沿用同一父目錄下舊版的收藏。原生 0.3.24 将加页按钮放在最后一张缩略图后面，末排留空。套索可加入收藏，新版首次打开可沿用同一父目录下旧版的收藏。
 
 0.3.23 combines sidebar navigation, exposes add-page buttons below both thumbnail views, leaves more room below the final page numbers and adds lasso selection. 原生 0.3.23 合併導覽側欄入口，兩種縮圖檢視均可加頁，末列頁碼下方留有更多空間，並提供套索選取。原生 0.3.23 合并导航侧栏入口，两种缩略图视图均可加页，末排页码下方留有更多空间，并提供套索圈选。

@@ -8,6 +8,12 @@ Developed through human and AI collaboration. Some AI-assisted material has not 
 
 ## English (en)
 
+0.3.25 carries over application settings when a new portable version starts for
+the first time alongside an older one. It keeps paper defaults, corner-control
+delays, pen pressure, theme, reading and tool options, favorites and backup
+preferences. The session-restore switch is inherited separately from the
+workspace data.
+
 0.3.24 puts the add-page button after the last thumbnail in both page views.
 It scrolls with the thumbnails. The full-screen overview leaves a gap between
 the last row of page numbers and the button. Lasso is available from the tool
@@ -251,6 +257,8 @@ Original code is GPL-3.0-only; original explanatory documentation is CC BY-SA 4.
 
 ## Traditional Chinese (zh-TC)
 
+0.3.25 在新版便攜目錄首次開啟時，沿用同一父目錄下舊版的應用程式設定，包括預設紙張、隱藏時間、筆壓、外觀、閱讀、工具收藏和備份偏好。啟動時恢復標籤的開關也會沿用。
+
 0.3.24 將加頁按鈕放在最後一頁縮圖下方，隨側欄與全螢幕縮圖捲動。全螢幕預覽的末列頁碼與按鈕之間留有空間。套索可從工具庫直接使用或加入收藏。新版首次開啟可沿用同一父目錄下舊版的收藏。
 
 0.3.23 以一個圖示開啟或收起導航側欄，目錄、頁面與批注在側欄內切換。頁面側欄與全螢幕預覽提供加頁按鈕，末列頁碼下方留有較多空間。批注支援矩形框選與自由套索。
@@ -341,6 +349,8 @@ Unicode 原文仍可編輯; 不打包字型, 缺字型時編輯覆蓋層可能�
 完整便攜包以 `Start-ProperNotes.cmd` 啟動, 不需要 WebView2、Node.js 或本機 Qt SDK. 依賴下載及構建只在 GitHub 託管流程執行, 普通啟動不構建或安裝. 實際編譯及驗收範圍見包內紀錄; 構建流程不啟動應用或測試. 原創程式 GPL-3.0-only, 原創說明 CC BY-SA 4.0, 第三方保留原條款.
 
 ## Simplified Chinese (zh-SC)
+
+0.3.25 在新版便携目录首次打开时，沿用同一父目录下旧版的应用设置，包括默认纸张、隐藏时间、笔压、外观、阅读、工具收藏和备份偏好。启动时恢复标签的开关也会沿用。
 
 0.3.24 把加页按钮放在最后一页缩略图下方，跟着侧栏和全屏的缩略图一起滚动。全屏预览的末排页码和按钮之间留有空白。套索可从工具库直接使用或加入收藏。新版首次打开可沿用同一父目录下旧版的收藏。
 
