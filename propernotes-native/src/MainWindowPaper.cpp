@@ -219,7 +219,7 @@ void MainWindow::changePaperPages(bool insert)
         }
         if (!window) return;
         QMetaObject::invokeMethod(window.data(),
-            [window, view, options, index, insert, inserted = std::move(inserted), ok, error]() mutable {
+            [window, view = view, options, index, insert, inserted = std::move(inserted), ok, error]() mutable {
                 if (!window) return;
                 if (!ok) {
                     window->finishFileOperation();
