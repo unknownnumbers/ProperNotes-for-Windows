@@ -71,6 +71,8 @@ private:
     QRect relativeFloatingGeometry() const;
     void rememberFloatingGeometry(bool resizeHeight);
     void applyPlacement(bool floating, const QString& side);
+    QWidget* dockHostForSide(const QString& side) const;
+    void requestDockPlacement(const QString& side);
     void syncDockHosts();
     void showDockPreview(const QPointF& global, const QRect& proposed);
     void hideDockPreview();

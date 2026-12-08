@@ -41,6 +41,13 @@ namespace propernotes {
 namespace {
 constexpr int MoveHandle=0, TopHandle=1, BottomHandle=2;
 constexpr int ResizeEdgeHeight=10;
+constexpr int DockSnapDistance=24;
+
+bool isHorizontalDock(const QString& side)
+{
+    return side==QStringLiteral("top")||side==QStringLiteral("bottom");
+}
+
 QString tooltip(const QString& text) {return QStringLiteral("<qt>")+text.toHtmlEscaped().replace(QLatin1Char('\n'),QStringLiteral("<br>"))+QStringLiteral("</qt>");}
 bool sameRecipe(const FavoriteTool& a,const FavoriteTool& b)
 {
@@ -346,17 +353,33 @@ void FavoritesBar::showMenu(const QPoint& global,const QUuid& id)
         auto* earlier=menu.addAction(m_horizontal?QStringLiteral("左移"):QStringLiteral("上移"));auto* later=menu.addAction(m_horizontal?QStringLiteral("右移"):QStringLiteral("下移"));earlier->setEnabled(m_writable&&index>0);later->setEnabled(m_writable&&index+1<m_favorites.size());connect(earlier,&QAction::triggered,this,[this,id]{auto candidate=m_favorites;const int i=indexOf(id);if(m_writable&&i>0){candidate.move(i,i-1);Q_EMIT favoritesEdited(candidate);}});connect(later,&QAction::triggered,this,[this,id]{auto candidate=m_favorites;const int i=indexOf(id);if(m_writable&&i>=0&&i+1<candidate.size()){candidate.move(i,i+1);Q_EMIT favoritesEdited(candidate);}});
         auto* remove=menu.addAction(QStringLiteral("移除收藏"));remove->setEnabled(m_writable);connect(remove,&QAction::triggered,this,[this,id]{const int i=indexOf(id);if(i<0||!m_writable)return;auto candidate=m_favorites;candidate.removeAt(i);Q_EMIT favoritesEdited(candidate);});}
     menu.addSeparator();
-    const QList<QPair<QString,QString>> placements=m_horizontal
-        ?QList<QPair<QString,QString>>{{QStringLiteral("停靠到顶部"),QStringLiteral("top")},{QStringLiteral("停靠到底部"),QStringLiteral("bottom")},{QStringLiteral("设为悬浮"),QString()}}
-        :QList<QPair<QString,QString>>{{QStringLiteral("停靠到左侧"),QStringLiteral("left")},{QStringLiteral("停靠到右侧"),QStringLiteral("right")},{QStringLiteral("设为悬浮"),QString()}};
+    auto* direction=menu.addMenu(QStringLiteral("工具栏方向"));
+    for(const bool horizontal:{false,true}){
+        auto* action=direction->addAction(horizontal?QStringLiteral("水平"):QStringLiteral("垂直"));
+        action->setCheckable(true);
+        action->setChecked(m_horizontal==horizontal);
+        action->setEnabled(m_writable);
+        connect(action,&QAction::triggered,this,[this,horizontal]{
+            if(!m_writable||m_hostClosing||m_horizontal==horizontal)return;
+            if(m_gesture)handleGesture(m_gesture->kind,3,m_gesture->origin);
+            auto candidate=currentLayout();
+            candidate.orientation=horizontal?QStringLiteral("horizontal"):QStringLiteral("vertical");
+            candidate.side=horizontal?candidate.horizontalAnchor:candidate.floatingAnchor;
+            m_layoutTimer.stop();
+            Q_EMIT barPreferencesEdited(candidate);
+        });
+    }
+    const QList<QPair<QString,QString>> placements{
+        {QStringLiteral("停靠到顶部"),QStringLiteral("top")},
+        {QStringLiteral("停靠到底部"),QStringLiteral("bottom")},
+        {QStringLiteral("停靠到左侧"),QStringLiteral("left")},
+        {QStringLiteral("停靠到右侧"),QStringLiteral("right")},
+        {QStringLiteral("设为悬浮"),QString()}};
     for(const auto& placement:placements){
         auto* action=menu.addAction(placement.first);action->setCheckable(true);
         action->setChecked(placement.second.isEmpty()?m_floating:!m_floating&&m_side==placement.second);
-        action->setEnabled(m_writable&&!m_preferences.pinned&&(m_horizontal?(m_topHost&&m_bottomHost):(m_leftHost&&m_rightHost)));
-        connect(action,&QAction::triggered,this,[this,side=placement.second]{
-            if(!m_writable||m_preferences.pinned)return;
-            applyPlacement(side.isEmpty(),side.isEmpty()?m_side:side);recordLayout();
-        });
+        action->setEnabled(m_writable&&!m_preferences.pinned&&(placement.second.isEmpty()||dockHostForSide(placement.second)));
+        connect(action,&QAction::triggered,this,[this,side=placement.second]{requestDockPlacement(side);});
     }
     menu.addSeparator();auto* hide=menu.addAction(QStringLiteral("隐藏收藏工具栏"));connect(hide,&QAction::triggered,this,[this]{setUserVisible(false);});menu.exec(global);
 }
@@ -400,12 +423,11 @@ void FavoritesBar::setBarPreferences(const FavoritesBarPreferences& preferences,
 void FavoritesBar::applyPlacement(bool floating,const QString& side)
 {
     if(!m_viewport||m_hostClosing)return;
-    if(!floating&&(m_horizontal?(!m_topHost||!m_bottomHost):(!m_leftHost||!m_rightHost)))floating=true;
     const QScopedValueRollback<bool> applying(m_applying,true);
     const QString validSide=(side==leadingSide()||side==trailingSide())?side:placement().anchor;
-    QWidget* target=m_viewport.data();
-    if(!floating)target=m_horizontal?(validSide==leadingSide()?m_topHost.data():m_bottomHost.data())
-        :(validSide==leadingSide()?m_leftHost.data():m_rightHost.data());
+    QWidget* dock=dockHostForSide(validSide);
+    floating=floating||!dock;
+    QWidget* target=floating?m_viewport.data():dock;
     if(parentWidget()!=target){
         if(parentWidget()&&parentWidget()->layout())parentWidget()->layout()->removeWidget(this);
         setParent(target);
@@ -418,6 +440,30 @@ void FavoritesBar::applyPlacement(bool floating,const QString& side)
     syncPlacementControls();syncDockHosts();
     if(floating)constrainGeometry();
     syncVisibility();
+}
+QWidget* FavoritesBar::dockHostForSide(const QString& side)const
+{
+    if(side==QStringLiteral("top"))return m_topHost.data();
+    if(side==QStringLiteral("bottom"))return m_bottomHost.data();
+    if(side==QStringLiteral("left"))return m_leftHost.data();
+    if(side==QStringLiteral("right"))return m_rightHost.data();
+    return nullptr;
+}
+void FavoritesBar::requestDockPlacement(const QString& side)
+{
+    if(!m_writable||m_preferences.pinned||m_hostClosing)return;
+    const bool floating=side.isEmpty();
+    if(!floating&&!dockHostForSide(side))return;
+    if(floating==m_floating&&(floating||m_side==side))return;
+    if(m_gesture)handleGesture(m_gesture->kind,3,m_gesture->origin);
+    auto candidate=currentLayout();
+    candidate.floating=floating;
+    if(!floating){
+        candidate.side=side;
+        candidate.orientation=isHorizontalDock(side)?QStringLiteral("horizontal"):QStringLiteral("vertical");
+    }
+    m_layoutTimer.stop();
+    Q_EMIT barPreferencesEdited(candidate);
 }
 void FavoritesBar::syncDockHosts()
 {
@@ -587,19 +633,45 @@ void FavoritesBar::rememberFloatingGeometry(bool resizeHeight)
 }
 void FavoritesBar::showDockPreview(const QPointF& global,const QRect& proposed)
 {
-    m_dockCandidate.clear();if(!m_dockPreview||!m_viewport||(m_horizontal?(!m_topHost||!m_bottomHost):(!m_leftHost||!m_rightHost)))return;
-    const QPoint point=axisPoint(m_viewport->mapFromGlobal(global.toPoint()));const QRect target=axisRect(proposed);
-    const QSize area=m_horizontal?QSize(m_viewport->height(),m_viewport->width()):m_viewport->size();
-    const int outsideAllowance=m_floating?24:104; // A docked handle starts in an 80px side strip.
-    if(point.x()>=-outsideAllowance&&point.x()<=area.width()+outsideAllowance&&point.y()>=-24&&point.y()<=area.height()+24){
-        if(target.left()<=24)m_dockCandidate=leadingSide();
-        else if(target.right()>=area.width()-24)m_dockCandidate=trailingSide();
-    }
+    m_dockCandidate.clear();
+    if(!m_dockPreview||!m_viewport)return;
+    const QSize area=m_viewport->size();
+    if(area.isEmpty()){hideDockPreview();return;}
+    const QPoint pointer=m_viewport->mapFromGlobal(global.toPoint());
+    // The existing pair of edges snaps the palette's near edge. To turn the
+    // palette, the pointer itself must approach the perpendicular edge.
+    int nearest=0;
+    const auto consider=[&](const QString& side,int pointerDistance,int paletteDistance,int along){
+        const bool horizontal=isHorizontalDock(side);
+        const bool sameAxis=horizontal==m_horizontal;
+        const int acrossExtent=horizontal?area.height():area.width();
+        const int alongExtent=horizontal?area.width():area.height();
+        const int allowance=sameAxis&&!m_floating?104:DockSnapDistance;
+        if(!dockHostForSide(side)||pointerDistance<-allowance||pointerDistance>acrossExtent+allowance
+            ||along<-DockSnapDistance||along>alongExtent+DockSnapDistance
+            ||(sameAxis?paletteDistance:pointerDistance)>DockSnapDistance)return;
+        const int distance=std::abs(pointerDistance);
+        if(m_dockCandidate.isEmpty()||distance<nearest||(distance==nearest&&sameAxis)){
+            nearest=distance;
+            m_dockCandidate=side;
+        }
+    };
+    consider(QStringLiteral("left"),pointer.x(),proposed.left(),pointer.y());
+    consider(QStringLiteral("right"),area.width()-1-pointer.x(),area.width()-1-proposed.right(),pointer.y());
+    consider(QStringLiteral("top"),pointer.y(),proposed.top(),pointer.x());
+    consider(QStringLiteral("bottom"),area.height()-1-pointer.y(),area.height()-1-proposed.bottom(),pointer.x());
     if(!m_dockCandidate.isEmpty()){
-        const bool leading=m_dockCandidate==leadingSide();
-        m_dockPreview->setText(m_horizontal?(leading?QStringLiteral("停靠顶部"):QStringLiteral("停靠底部")):(leading?QStringLiteral("停靠\n左侧"):QStringLiteral("停靠\n右侧")));
-        const QRect fitted=boundedFloatingGeometry(axisRect(QRect(leading?8:std::max(8,area.width()-88),8,80,std::max(80,area.height()-16))));
-        if(fitted.isEmpty()){m_dockPreview->hide();return;}m_dockPreview->setGeometry(fitted);
+        if(isHorizontalDock(m_dockCandidate)){
+            const bool top=m_dockCandidate==QStringLiteral("top");
+            const int height=std::min(80,area.height());
+            m_dockPreview->setText(top?QStringLiteral("停靠顶部"):QStringLiteral("停靠底部"));
+            m_dockPreview->setGeometry(0,top?0:area.height()-height,area.width(),height);
+        }else{
+            const bool left=m_dockCandidate==QStringLiteral("left");
+            const int width=std::min(80,area.width());
+            m_dockPreview->setText(left?QStringLiteral("停靠\n左侧"):QStringLiteral("停靠\n右侧"));
+            m_dockPreview->setGeometry(left?0:area.width()-width,0,width,area.height());
+        }
     }else if(m_gesture&&!m_gesture->startedFloating){
         m_dockPreview->setText(QStringLiteral("悬浮"));const QRect fitted=boundedFloatingGeometry(proposed);
         if(fitted.isEmpty()){m_dockPreview->hide();return;}m_dockPreview->setGeometry(fitted);
@@ -631,8 +703,12 @@ void FavoritesBar::handleGesture(int kind,int phase,const QPointF& global)
         // preview so reparenting cannot cancel a mouse, pen or touch sequence.
         m_gesture.reset();const QString candidate=m_dockCandidate;hideDockPreview();
         if(kind==MoveHandle&&gesture.moved){
-            if(!candidate.isEmpty())applyPlacement(false,candidate);
-            else if(!gesture.startedFloating){
+            if(!candidate.isEmpty()){
+                if(gesture.startedFloating)constrainGeometry();
+                requestDockPlacement(candidate);
+                return;
+            }
+            if(!gesture.startedFloating){
                 applyPlacement(true,m_side);
                 const QRect proposed(m_viewport->mapFromGlobal(global.toPoint())-gesture.grabOffset,placement().geometry.size());
                 const QScopedValueRollback<bool> applying(m_applying,true);

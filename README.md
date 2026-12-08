@@ -8,7 +8,7 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
-0.3.19 improves full-screen page overview scrolling and leaves room below the final row's page numbers. The selection bar has a distinct background and a Delete action for editable annotations. 原生 0.3.19 修正展開頁面捲動與末列頁碼，並為選區操作列加入背景及刪除。原生 0.3.19 修正展开页面滚动与末排页码，并为选区操作条加入背景和删除。
+0.3.19 improves page overview scrolling and last-row clearance, gives the annotation selection bar a background and Delete action, and offers both toolbar orientations and four-edge docking in the favorites context menu. 原生 0.3.19 修正展開頁面捲動，為選區操作列加入背景及刪除，並在收藏工具列的右鍵選單提供橫豎切換和四邊停靠。原生 0.3.19 修正展开页面滚动，为选区操作条加入背景和删除，并在收藏工具栏右键菜单提供横竖切换和四边停靠。
 
 0.3.18 adds undoable annotation locks, editable appearance for selected text boxes
 and text review marks, and uniform scaling and rotation of text boxes. See the
