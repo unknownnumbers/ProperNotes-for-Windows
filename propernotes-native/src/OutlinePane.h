@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+#include "OutlineData.h"
+
+#include <QWidget>
+
+class QLabel;
+class QPushButton;
+
+namespace propernotes {
+
+class OutlinePane final : public QWidget {
+    Q_OBJECT
+public:
+    explicit OutlinePane(QWidget* parent = nullptr);
+
+    void setOutline(const OutlineTree& outline, bool writable);
+    void clearOutline();
+    void setWritable(bool writable);
+
+signals:
+    void addRequested();
+    void pageActivated(int page);
+    void outlineEdited(const OutlineTree& proposed);
+
+private:
+    class TreeWidget;
+    enum class DropPlace { Before, After, Child, Root };
+
+    void openItemMenu(const QPoint& position);
+    void offerMove(quint64 sourceId, quint64 targetId, DropPlace place);
+
+    OutlineTree m_outline;
+    TreeWidget* m_tree = nullptr;
+    QLabel* m_empty = nullptr;
+    QPushButton* m_add = nullptr;
+    quint64 m_generation = 0;
+    bool m_hasDocument = false;
+    bool m_writable = false;
+};
+
+} // namespace propernotes

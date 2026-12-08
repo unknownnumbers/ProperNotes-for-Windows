@@ -4,7 +4,10 @@
 #include "AnnotationListPane.h"
 #include "DocumentSession.h"
 #include "MainWindowState.h"
+#include "OutlinePane.h"
+#include "ReadingControls.h"
 
+#include <QAction>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -12,7 +15,11 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
 #include <QMetaObject>
 #include <QPainter>
 #include <QPixmap>
@@ -20,11 +27,31 @@
 #include <QSpinBox>
 #include <QStatusBar>
 
+#include <algorithm>
 #include <exception>
 #include <utility>
 
 namespace propernotes {
 namespace {
+
+constexpr qreal PointsPerMillimeter = 72.0 / 25.4;
+constexpr QSizeF A4Paper(210 * PointsPerMillimeter, 297 * PointsPerMillimeter);
+
+bool supportedPaperSize(const QSizeF& size)
+{
+    return size.width() >= 36 && size.height() >= 36 && size.width() <= 14400 && size.height() <= 14400;
+}
+
+struct StructureResult {
+    QString error;
+    OutlineTree outline;
+    bool outlineEditable = false;
+    QUuid revision;
+    QVector<PageGeometry> geometry;
+    QVector<PaperStyle> paperStyles;
+    QMap<int, PageAnnotations> annotations;
+    qsizetype historyBytes = 0;
+};
 
 QIcon paperSample(PaperStyle style, qreal density)
 {
@@ -63,40 +90,39 @@ bool MainWindow::paperActionsReady() const
            !m_closingAll && !m_settingsDialog;
 }
 
-std::optional<MainWindow::PaperPageOptions> MainWindow::choosePaperOptions(bool inserting, bool editingStyle)
+bool MainWindow::canEditStructure() const
+{
+    return paperActionsReady() && m_pageCount > 0 && !m_readOnly;
+}
+
+void MainWindow::refreshOutlinePane()
+{
+    m_outlinePane->setOutline(m_outline, m_outlineEditable && canEditStructure());
+}
+
+std::optional<MainWindow::PaperPageOptions> MainWindow::choosePaperOptions(bool inserting, bool editingStyle, int referencePage)
 {
     QDialog dialog(this);
-    dialog.setWindowTitle(editingStyle ? QStringLiteral("第 %1 页的纸张样式").arg(m_currentPage + 1) :
-                          inserting ? QStringLiteral("在第 %1 页后插入空白页").arg(m_currentPage + 1) :
+    dialog.setWindowTitle(editingStyle ? QStringLiteral("第 %1 页的纸张样式").arg(referencePage + 1) :
+                          inserting ? QStringLiteral("在第 %1 页后插入空白页").arg(referencePage + 1) :
                                       QStringLiteral("新建空白 PDF"));
     auto* form = new QFormLayout(&dialog);
     auto* style = new QComboBox(&dialog);
     style->setIconSize(QSize(34, 26));
-    const auto addStyle = [&](PaperStyle value, const QString& label) {
-        style->addItem(paperSample(value, dialog.devicePixelRatioF()), label, int(value));
-    };
-    addStyle(PaperStyle::Blank, QStringLiteral("空白"));
-    addStyle(PaperStyle::Ruled, QStringLiteral("横线"));
-    addStyle(PaperStyle::RuledMargin, QStringLiteral("横线＋红色页边线"));
-    addStyle(PaperStyle::Vertical, QStringLiteral("竖线"));
-    addStyle(PaperStyle::Grid, QStringLiteral("方格"));
-    addStyle(PaperStyle::Dots, QStringLiteral("点阵"));
+    for (const auto& choice : PaperStyleChoices)
+        style->addItem(paperSample(choice.style, dialog.devicePixelRatioF()), QString::fromUtf8(choice.label), int(choice.style));
 
     QComboBox* size = nullptr;
     QComboBox* orientation = nullptr;
     QSpinBox* count = nullptr;
-    const auto currentSize = m_geometry.value(m_currentPage).displaySize;
-    const auto currentStyle = m_paperStyles.value(m_currentPage, PaperStyle::Blank);
-    if (editingStyle || inserting)
-        style->setCurrentIndex(style->findData(int(currentStyle)));
+    const auto currentSize = m_geometry.value(referencePage).displaySize;
+    const auto initialStyle = editingStyle ? m_paperStyles.value(referencePage, PaperStyle::Blank) : m_preferences.defaultPaperStyle;
+    style->setCurrentIndex(style->findData(int(initialStyle)));
     if (!editingStyle) {
         size = new QComboBox(&dialog);
-        if (inserting && currentSize.width() >= 36 && currentSize.height() >= 36 &&
-            currentSize.width() <= 14400 && currentSize.height() <= 14400)
-            size->addItem(QStringLiteral("同当前页"));
-        constexpr qreal pointsPerMillimeter = 72.0 / 25.4;
-        size->addItem(QStringLiteral("A4"), QSizeF(210 * pointsPerMillimeter, 297 * pointsPerMillimeter));
-        size->addItem(QStringLiteral("A5"), QSizeF(148 * pointsPerMillimeter, 210 * pointsPerMillimeter));
+        if (inserting && supportedPaperSize(currentSize)) size->addItem(QStringLiteral("同当前页"));
+        size->addItem(QStringLiteral("A4"), A4Paper);
+        size->addItem(QStringLiteral("A5"), QSizeF(148 * PointsPerMillimeter, 210 * PointsPerMillimeter));
         size->addItem(QStringLiteral("Letter"), QSizeF(612, 792));
         form->addRow(QStringLiteral("纸张大小"), size);
         orientation = new QComboBox(&dialog);
@@ -166,116 +192,230 @@ void MainWindow::createPaperPdf()
     beginOpen(path, options);
 }
 
-void MainWindow::changePaperPages(bool insert)
+void MainWindow::changePaperPages(bool insert, int page)
 {
-    if (!paperActionsReady() || m_readOnly || m_currentPage < 0 || m_currentPage >= m_pageCount) return;
+    if (!canEditStructure() || page < 0 || page >= m_pageCount) return;
     m_view->finishGesture();
-    const int page = m_currentPage;
     const auto session = m_session;
     const quint64 generation = m_documentGeneration;
-    const auto options = choosePaperOptions(insert, !insert);
-    if (!options || !paperActionsReady() || m_readOnly || session != m_session || generation != m_documentGeneration) return;
-    if (!insert && options->style == m_paperStyles.value(page, PaperStyle::Blank)) return;
-    const int index = insert ? page + 1 : page;
+    const auto options = choosePaperOptions(insert, !insert, page);
+    if (!options || !canEditStructure() || session != m_session || generation != m_documentGeneration) return;
+    if (insert) {
+        performStructureEdit({{}, {}, page + 1, options->count}, QStringLiteral("插入空白页"),
+            [index = page + 1, options = *options](PdfDocument& document) {
+                return document.insertBlankPages(index, options.size, options.count, options.style);
+            });
+    } else if (options->style != m_paperStyles.value(page, PaperStyle::Blank)) {
+        performStructureEdit({{}, {}, page, 0}, QStringLiteral("更改纸张样式"), [page, style = options->style](PdfDocument& document) {
+            return document.setPaperStyle(page, style);
+        });
+    }
+}
+
+void MainWindow::insertPaperPage(int index, int referencePage)
+{
+    if (!canEditStructure() || index < 0 || index > m_pageCount) return;
+    const auto referenceSize = m_geometry.value(referencePage).displaySize;
+    const auto size = supportedPaperSize(referenceSize) ? referenceSize : A4Paper;
+    performStructureEdit({{}, {}, index, 1}, QStringLiteral("插入空白页"),
+        [index, size, style = m_preferences.defaultPaperStyle](PdfDocument& document) {
+            return document.insertBlankPages(index, size, 1, style);
+        });
+}
+
+void MainWindow::showPageActions(const QPoint& position)
+{
+    if (!canEditStructure()) return;
+    const auto* item = m_pages->itemAt(position);
+    if (!item) return;
+    const int page = m_pages->row(item);
+    if (page < 0 || page >= m_pageCount) return;
+    const auto session = m_session;
+    const quint64 generation = m_documentGeneration;
+    QMenu menu(this);
+    auto* style = menu.addAction(QStringLiteral("更改纸张样式…"));
+    menu.addSeparator();
+    auto* before = menu.addAction(QStringLiteral("在前面插入空白页"));
+    auto* after = menu.addAction(QStringLiteral("在后面插入空白页"));
+    menu.addSeparator();
+    auto* remove = menu.addAction(QStringLiteral("删除此页"));
+    remove->setEnabled(m_pageCount > 1);
+    const auto* choice = menu.exec(m_pages->viewport()->mapToGlobal(position));
+    if (!choice || !canEditStructure() || session != m_session || generation != m_documentGeneration) return;
+    if (choice == style) changePaperPages(false, page);
+    else if (choice == before) insertPaperPage(page, page);
+    else if (choice == after) insertPaperPage(page + 1, page);
+    else if (choice == remove) {
+        performStructureEdit({{}, {}, page, -1}, QStringLiteral("删除页面"),
+            [page](PdfDocument& document) { return document.deletePage(page); });
+    }
+}
+
+void MainWindow::addOutlineEntry()
+{
+    if (!canEditStructure() || !m_outlineEditable || m_currentPage < 0 || m_currentPage >= m_pageCount) return;
+    const auto session = m_session;
+    const quint64 generation = m_documentGeneration;
+    const int page = m_currentPage;
+    bool accepted = false;
+    const QString title = QInputDialog::getText(this, QStringLiteral("添加目录项"), QStringLiteral("标题"),
+        QLineEdit::Normal, QStringLiteral("第 %1 页").arg(page + 1), &accepted).trimmed();
+    if (!accepted || title.isEmpty() || !canEditStructure() || session != m_session || generation != m_documentGeneration) return;
+    if (title.size() > MaxOutlineTitleLength) {
+        showError(QStringLiteral("目录标题最多 %1 个字符。").arg(MaxOutlineTitleLength));
+        return;
+    }
+    auto outline = m_outline;
+    outline.append(OutlineEntry{0, title, page, {}});
+    editOutline(outline);
+}
+
+void MainWindow::editOutline(const OutlineTree& outline)
+{
+    if (!canEditStructure() || !m_outlineEditable || outline == m_outline) return;
+    performStructureEdit({}, QStringLiteral("编辑目录"),
+        [outline](PdfDocument& document) { return document.setOutline(outline); });
+}
+
+void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
+                                      std::function<bool(PdfDocument&)> operation, std::optional<bool> redo)
+{
+    if (!canEditStructure()) return;
+    m_view->finishGesture();
     const auto view = m_view->captureViewState();
     const auto annotations = m_pageAnnotations;
+    const auto session = m_session;
+    const bool changesPages = edit.index >= 0;
     const QPointer<MainWindow> window(this);
     m_fileBusy = true;
-    resetTextSearch(false);
+    if (changesPages) resetTextSearch(false);
     cancelActiveRenders();
     updateUi();
-    statusBar()->showMessage(insert ? QStringLiteral("正在插入页面…") : QStringLiteral("正在设置纸张样式…"));
-    QMetaObject::invokeMethod(m_workerContext, [window, session, annotations, view, options = *options, index, insert] {
-        QString error;
-        QVector<PageGeometry> inserted;
-        bool ok = false;
-        try {
+    statusBar()->showMessage(QStringLiteral("正在更新 PDF…"));
+    QMetaObject::invokeMethod(m_workerContext,
+        [window, session, annotations, view, edit = std::move(edit), reason, operation = std::move(operation), redo, changesPages]() mutable {
+            StructureResult result;
+            PdfDocument::StructureState rollback;
             auto* document = session->document.get();
-            if (!document) error = QStringLiteral("文档已不可用。");
-            else {
-                for (auto it = annotations.cbegin(); it != annotations.cend(); ++it) {
-                    if (document->annotations(it.key()) != it.value() && !document->setAnnotations(it.key(), it.value())) {
-                        error = document->lastError();
-                        break;
+            bool changed = false;
+            try {
+                if (!document) result.error = QStringLiteral("文档已不可用。");
+                else {
+                    // Keep annotations authored on the GUI thread with the page
+                    // tree snapshot so undo restores deleted pages and their ink.
+                    for (auto it = annotations.cbegin(); it != annotations.cend(); ++it) {
+                        if (document->annotations(it.key()) != it.value() && !document->setAnnotations(it.key(), it.value())) {
+                            result.error = document->lastError();
+                            break;
+                        }
+                    }
+                    if (result.error.isEmpty()) {
+                        rollback = document->captureStructure();
+                        changed = redo ? document->restoreStructure(*redo ? edit.after : edit.before) : operation(*document);
+                        if (!changed) result.error = document->lastError();
+                    }
+                    if (changed) {
+                        if (!redo) {
+                            edit.before = rollback;
+                            edit.after = document->captureStructure();
+                            result.historyBytes = document->structureSnapshotBytes(edit.before) + document->structureSnapshotBytes(edit.after);
+                        }
+                        result.revision = document->structureRevision();
+                        result.outline = document->outline();
+                        result.outlineEditable = document->outlineEditable();
+                        if (changesPages) {
+                            for (int page = 0; page < document->pageCount(); ++page) {
+                                result.geometry.append({document->pageRect(page), document->pageSize(page), document->pageToDisplayTransform(page)});
+                                result.paperStyles.append(document->paperStyle(page));
+                                result.annotations.insert(page, document->annotations(page));
+                            }
+                        }
                     }
                 }
-                if (error.isEmpty()) {
-                    if (insert) inserted.reserve(options.count);
-                    ok = insert ? document->insertBlankPages(index, options.size, options.count, options.style)
-                                : document->setPaperStyle(index, options.style);
-                    if (!ok) error = document->lastError();
-                    if (ok && insert) {
-                        for (int p = index; p < index + options.count; ++p)
-                            inserted.append({document->pageRect(p), document->pageSize(p), document->pageToDisplayTransform(p)});
-                    }
-                }
+            } catch (const std::exception& exception) {
+                result.error = QString::fromUtf8(exception.what());
+            } catch (...) {
+                result.error = QStringLiteral("无法完成 PDF 编辑。");
             }
-        } catch (const std::exception& exception) {
-            ok = false;
-            error = QString::fromUtf8(exception.what());
-        } catch (...) {
-            ok = false;
-            error = QStringLiteral("无法完成纸张操作。");
-        }
-        if (!window) return;
-        QMetaObject::invokeMethod(window.data(),
-            [window, view = view, options, index, insert, inserted = std::move(inserted), ok, error]() mutable {
-                if (!window) return;
-                if (!ok) {
-                    window->finishFileOperation();
-                    window->statusBar()->clearMessage();
-                    window->showError(error.isEmpty() ? QStringLiteral("纸张操作失败，当前页面仍保留。") : error);
-                    return;
-                }
-                if (insert) {
-                    const int count = options.count;
-                    const auto shifted = [index, count](int pageIndex) { return pageIndex < index ? pageIndex : pageIndex + count; };
-                    const auto shiftAnnotationPages = [index, count, &shifted](QMap<int, PageAnnotations>& pages) {
-                        QMap<int, PageAnnotations> remapped;
-                        for (auto it = pages.cbegin(); it != pages.cend(); ++it) remapped.insert(shifted(it.key()), it.value());
-                        for (int p = index; p < index + count; ++p) remapped.insert(p, {});
-                        pages = std::move(remapped);
-                    };
-                    shiftAnnotationPages(window->m_pageAnnotations);
-                    shiftAnnotationPages(window->m_savedAnnotations);
-                    for (auto& record : window->m_editUndo) record.page = shifted(record.page);
-                    for (auto& record : window->m_editRedo) record.page = shifted(record.page);
-                    for (auto& state : window->m_viewHistory) state.page = shifted(state.page);
-                    if (window->m_activeTab >= 0 && window->m_objectClipboard.tabId == window->m_tabs[window->m_activeTab]->id)
-                        window->m_objectClipboard.sourcePage = shifted(window->m_objectClipboard.sourcePage);
-                    for (int p = 0; p < count; ++p) {
-                        window->m_geometry.insert(index + p, inserted[p]);
-                        window->m_paperStyles.insert(index + p, options.style);
+            const bool ok = changed && result.error.isEmpty();
+            if (!ok && changed) document->restoreStructure(rollback);
+            if (!window) return;
+            QMetaObject::invokeMethod(window.data(),
+                [window, view = view, edit = std::move(edit), reason, redo, changesPages, ok, result = std::move(result)]() mutable {
+                    if (!window) return;
+                    if (!ok) {
+                        window->finishFileOperation();
+                        window->statusBar()->clearMessage();
+                        window->showError(result.error.isEmpty() ? QStringLiteral("PDF 编辑未完成，当前文档仍保留。") : result.error);
+                        return;
                     }
-                    view.page = index;
-                    view.pdfAnchor = inserted.front().pdfRect.center();
-                    view.viewportAnchor = QPointF(0.5, 0.5);
-                    view.valid = true;
-                } else {
-                    window->m_paperStyles[index] = options.style;
-                }
-                window->m_pageCount = int(window->m_geometry.size());
-                window->m_paperDirty = window->m_dirty = true;
-                ++window->m_documentGeneration;
-                ++window->m_contentRevision;
-                window->m_sidebarReady.clear();
-                window->m_sidebarIcons.clear();
-                window->m_restoringView = true;
-                window->populateSidebarPages();
-                window->m_view->setDocument(window->m_geometry, window->m_pageAnnotations);
-                window->m_view->restoreViewState(view);
-                window->m_currentPage = window->m_targetPage = window->m_view->currentPage();
-                window->m_annotationList->setDocument(window->m_pageAnnotations, window->m_currentPage);
-                window->m_restoringView = false;
-                window->viewChanged(window->m_view->captureViewState(), QStringLiteral("paper"));
-                window->stashActiveTab();
-                window->finishFileOperation();
-                window->scheduleWorkspaceSave();
-                window->scheduleBackup();
-                window->statusBar()->showMessage(insert ? QStringLiteral("已插入 %1 页。保存 PDF 后写入文件。").arg(options.count)
-                                                       : QStringLiteral("已应用纸张样式。保存 PDF 后写入文件。"), 5000);
-            }, Qt::QueuedConnection);
-    }, Qt::QueuedConnection);
+                    const int index = edit.index;
+                    const int delta = redo && !*redo ? -edit.pageDelta : edit.pageDelta;
+                    if (redo) {
+                        auto& source = *redo ? window->m_editRedo : window->m_editUndo;
+                        auto& destination = *redo ? window->m_editUndo : window->m_editRedo;
+                        destination.append(source.takeLast());
+                    } else {
+                        window->pushEditHistory({-1, {}, {}, reason, {}, result.historyBytes, std::move(edit)});
+                    }
+                    window->m_structureRevision = result.revision;
+                    window->m_outline = std::move(result.outline);
+                    window->m_outlineEditable = result.outlineEditable;
+                    window->refreshOutlinePane();
+                    ++window->m_contentRevision;
+                    if (changesPages) {
+                        window->m_geometry = std::move(result.geometry);
+                        window->m_paperStyles = std::move(result.paperStyles);
+                        window->m_pageAnnotations = std::move(result.annotations);
+                        window->m_pageCount = int(window->m_geometry.size());
+                        const int nearest = std::min(index, window->m_pageCount - 1);
+                        const auto remap = [index, delta, nearest](int page) {
+                            if (page < index) return page;
+                            if (delta < 0 && page < index - delta) return nearest;
+                            return page + delta;
+                        };
+                        if (delta != 0) {
+                            for (auto& previousView : window->m_viewHistory) {
+                                const int oldPage = previousView.page;
+                                previousView.page = remap(oldPage);
+                                if (delta < 0 && oldPage >= index && oldPage < index - delta)
+                                    previousView.pdfAnchor = window->m_geometry[nearest].pdfRect.center();
+                            }
+                            auto& clipboard = window->m_objectClipboard;
+                            if (window->m_activeTab >= 0 && clipboard.tabId == window->m_tabs[window->m_activeTab]->id) {
+                                if (delta < 0 && clipboard.sourcePage >= index && clipboard.sourcePage < index - delta) clipboard = {};
+                                else clipboard.sourcePage = remap(clipboard.sourcePage);
+                            }
+                        }
+                        if (delta != 0 || !view.valid || view.page != nearest) {
+                            view.page = nearest;
+                            view.pdfAnchor = window->m_geometry[nearest].pdfRect.center();
+                            view.viewportAnchor = QPointF(0.5, 0.5);
+                            view.valid = true;
+                        }
+                        ++window->m_documentGeneration;
+                        window->m_sidebarReady.clear();
+                        window->m_sidebarIcons.clear();
+                        window->m_restoringView = true;
+                        window->populateSidebarPages();
+                        window->m_view->setDocument(window->m_geometry, window->m_pageAnnotations);
+                        window->m_view->restoreViewState(view);
+                        window->m_currentPage = window->m_targetPage = window->m_view->currentPage();
+                        window->m_annotationList->setDocument(window->m_pageAnnotations, window->m_currentPage);
+                        window->m_restoringView = false;
+                        window->viewChanged(window->m_view->captureViewState(), QStringLiteral("paper"));
+                    }
+                    window->refreshDirtyState();
+                    window->stashActiveTab();
+                    window->finishFileOperation();
+                    window->m_readingControls->revealEdits();
+                    window->scheduleWorkspaceSave();
+                    window->scheduleBackup();
+                    const QString message = !redo ? reason + QStringLiteral(" · 保存 PDF 后写入文件")
+                        : (*redo ? QStringLiteral("已重做 %1") : QStringLiteral("已撤销 %1")).arg(reason);
+                    window->statusBar()->showMessage(message, 5000);
+                }, Qt::QueuedConnection);
+        }, Qt::QueuedConnection);
 }
 
 } // namespace propernotes

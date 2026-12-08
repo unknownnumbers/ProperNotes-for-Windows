@@ -2,6 +2,8 @@
 #pragma once
 
 #include "InkData.h"
+#include "OutlineData.h"
+#include "PaperStyles.h"
 #include "PdfTextLayer.h"
 
 #include <QRectF>
@@ -15,13 +17,15 @@ namespace pdf { class PDFDocument; }
 
 namespace propernotes {
 
-enum class PaperStyle { Blank, Ruled, Grid, Dots, RuledMargin, Vertical };
 inline constexpr int MaxPaperPagesPerOperation = 100;
 
 // One worker thread must own and call each instance. Returned QImage and ink
 // values are detached snapshots suitable for transfer to the GUI thread.
 class PdfDocument final {
 public:
+    class StructureSnapshot;
+    using StructureState = std::shared_ptr<const StructureSnapshot>;
+
     PdfDocument();
     ~PdfDocument();
     PdfDocument(const PdfDocument&) = delete;
@@ -34,10 +38,22 @@ public:
     // Inserts before index, or appends at pageCount(). The page tree and
     // editable annotations move together. A failure leaves both intact.
     bool insertBlankPages(int index, const QSizeF& size, int count, PaperStyle style);
+    bool deletePage(int index);
     // Paper is PDF page content beneath the original content and annotations.
     // Blank removes a paper layer previously added by ProperNotes.
     bool setPaperStyle(int page, PaperStyle style);
     PaperStyle paperStyle(int page) const;
+    OutlineTree outline() const;
+    bool outlineEditable() const;
+    bool setOutline(const OutlineTree& tree);
+
+    // Snapshot includes PDF structure and the worker's editable annotations.
+    // Replay keeps this session's current file path and conflict fingerprint.
+    StructureState captureStructure() const;
+    bool restoreStructure(const StructureState& state);
+    qsizetype structureSnapshotBytes(const StructureState& state) const;
+    QUuid structureRevision() const;
+
     // Empty path means the current file. Performs conflict checks and an atomic
     // commit; protected or unrecognised editing data is never overwritten.
     bool save(const QString& path = {}, const QByteArray& expectedTargetSha256 = {});

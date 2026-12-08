@@ -6,18 +6,21 @@ Traditional Chinese (zh-TC): 此版是聚焦 Qt/PDF4QT 手寫閉環的原型, �
 
 Simplified Chinese (zh-SC): 此版是聚焦 Qt/PDF4QT 手写闭环的原型, 使用新的单 PDF 编辑格式, 尚未移植前版全部功能. 设备手感、防误触、文件兼容及异常恢复仍须验收, 编译成功不代表已经完成验收.
 
-## Paper pages
+## Outline and paper pages
 
 Paper styles are drawn below the original page contents. Opaque fills and
 scanned page images can cover them. The Blank option clears the style created
 by ProperNotes. Inserting blank pages is limited to PDFs whose page references
-and navigation can be preserved by this build. Structural page changes use
-the document save and recovery flow. Annotation undo and redo remain scoped
-to annotations.
+and navigation can be preserved by this build. A PDF must keep at least one
+page. A page still referenced by a surviving link, form or PDF structure may
+be protected from deletion. Deleting a page removes outline entries targeting
+it and promotes their children. Outline entries with resolvable local targets
+can jump within the document. Outline and page edits share annotation history
+and the normal save and recovery flow.
 
-紙張樣式畫在原頁面內容下方。不透明填色和掃描影像可能遮住樣式。選擇空白可移除 ProperNotes 加上的樣式。插頁適用於本版能保留頁面引用和導覽的 PDF。頁面修改沿用 PDF 儲存與備份流程，批注復原與重做仍作用於批注。
+紙張樣式畫在原頁面內容下方。不透明填色和掃描影像可能遮住樣式。選擇空白可移除 ProperNotes 加上的樣式。PDF 至少保留一頁。仍被連結、表單或 PDF 結構引用的頁面可能無法刪除。刪頁時移除指向該頁的目錄項並提升其子項。可解析的本文件目標可跳頁。目錄、頁面和批注共用復原、儲存與備份流程。
 
-纸张样式画在原页面内容下方。不透明填色和扫描图可能盖住样式。选择空白可移除 ProperNotes 加上的样式。插页适用于本版能保留页面引用和导航的 PDF。页面修改沿用 PDF 保存与备份流程，批注撤销和重做仍作用于批注。
+纸张样式画在原页面内容下方。不透明填色和扫描图可能盖住样式。选择空白可移除 ProperNotes 加上的样式。PDF 至少保留一页。仍被链接、表单或 PDF 结构引用的页面可能无法删除。删页同时移除指向该页的目录项，并提升其子项。可解析的本文件目标可以跳页。目录、页面和批注共用撤销、保存和备份流程。
 
 ## 0.3.18 annotation editing and format compatibility
 
@@ -250,7 +253,7 @@ provenance; 应用尚未启动、测试或实际验收.
 点击后仅影响后续操作. 多收藏栏及其他工具预设后续. 后台 PDF 模型仍占内存, 不由这些数量推定总内存上限.
 
 - Pen pressure is collected through Qt tablet events when the device/driver reports it. Mouse input is a constant-pressure fallback. Device and driver coverage is not asserted.
-- The 0.3.0 baseline adds reading layouts, view history, page overview, session document undo/redo, partial erasure, selection/movement, basic text boxes and the confirmed input/single-use policies. The 0.3.1 source integrates tabs, recents, session restoration and single-bar favorites. The 0.3.10 source adds the annotation list and 0.3.18 adds object locks. Bookmarks, custom navigation and shortcuts, and other confirmed first-batch tools remain open.
+- The 0.3.0 baseline adds reading layouts, view history, page overview, session document undo/redo, partial erasure, selection/movement, basic text boxes and the confirmed input/single-use policies. The 0.3.1 source integrates tabs, recents, session restoration and single-bar favorites. The 0.3.10 source adds the annotation list and 0.3.18 adds object locks. The 0.3.22 source adds PDF bookmarks. Custom navigation and shortcuts and other confirmed first-batch tools remain open.
 - Input and serialized output are currently capped at 512MiB. A 1GB-class document is a future design/acceptance target, not supported capacity claimed by this build. See LARGE-DOCUMENTS.md for the verified parser/serialization constraints and planned work.
 - Recovery backups are full PDFs in the native backup catalog, not edits to the original file. Restore creates a separate PDF. Legacy web-preview backup catalogs are not imported. Atomic writes, source checks and verified copies do not guarantee recovery under every disk, power or filesystem failure.
 - An interrupted migration can leave pending entries visible for inspection or retry. Source data is preserved until destination copies are verified and committed. A corrupt or foreign catalog is protected rather than silently repaired.

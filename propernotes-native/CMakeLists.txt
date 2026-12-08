@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 cmake_minimum_required(VERSION 3.24)
-project(ProperNotesNative VERSION 0.3.21 LANGUAGES CXX)
+project(ProperNotesNative VERSION 0.3.22 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -34,6 +34,7 @@ qt_add_executable(ProperNotesNative WIN32
     src/MainWindow.h src/MainWindow.cpp
     src/MainWindowUi.cpp src/MainWindowActions.cpp src/DocumentSession.h
     src/MainWindowPaper.cpp
+    src/OutlineData.h src/OutlinePane.h src/OutlinePane.cpp
     src/MainWindowChrome.cpp src/ReadingControls.h src/ReadingControls.cpp
     src/ToolIcon.h src/ToolIcon.cpp
     src/resources.qrc
@@ -44,6 +45,7 @@ qt_add_executable(ProperNotesNative WIN32
     src/InkCanvas.h src/InkCanvas.cpp
     src/InkData.h
     src/PdfDocument.h src/PdfDocument.cpp
+    src/PdfOutline.h src/PdfOutline.cpp src/PaperStyles.h
     src/PdfDocumentText.cpp src/PdfTextLayer.h src/PdfTextLayer.cpp
     src/AppPreferences.h src/AppPreferences.cpp
     src/SettingsDialog.h src/SettingsDialog.cpp

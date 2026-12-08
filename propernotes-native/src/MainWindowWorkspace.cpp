@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "MainWindowState.h"
 #include "AnnotationListPane.h"
+#include "OutlinePane.h"
 #include "DocumentSession.h"
 #include "FavoritesBar.h"
 #include <QAction>
@@ -130,7 +131,8 @@ void MainWindow::stashActiveTab() {
     auto& tab=*m_tabs[m_activeTab];
     tab.path=m_path;tab.readOnly=m_readOnly;tab.readOnlyReason=m_readOnlyReason;tab.backupWarning=m_backupWarning;
     tab.annotations=m_pageAnnotations;tab.savedAnnotations=m_savedAnnotations;tab.geometry=m_geometry;
-    tab.paperStyles=m_paperStyles;tab.paperDirty=m_paperDirty;
+    tab.paperStyles=m_paperStyles;tab.outline=m_outline;tab.outlineEditable=m_outlineEditable;
+    tab.structureRevision=m_structureRevision;tab.savedStructureRevision=m_savedStructureRevision;
     tab.undo=m_editUndo;tab.redo=m_editRedo;tab.historyBytes=m_historyBytes;
     tab.viewHistory=m_viewHistory;tab.viewHistoryIndex=m_viewHistoryIndex;tab.viewState=m_view->captureViewState();
     tab.dirty=m_dirty;tab.contentRevision=m_contentRevision;tab.backedUpRevision=m_backedUpRevision;
@@ -147,7 +149,8 @@ void MainWindow::clearActiveDocument() {
     m_restoringView=true;m_view->clearDocument();m_restoringView=false;
     m_path.clear();m_readOnlyReason.clear();m_backupWarning.clear();m_geometry.clear();
     m_pageAnnotations.clear();m_savedAnnotations.clear();m_editUndo.clear();m_editRedo.clear();m_historyBytes=0;
-    m_paperStyles.clear();m_paperDirty=false;
+    m_paperStyles.clear();m_outline.clear();m_outlineEditable=false;m_outlinePane->clearOutline();
+    m_structureRevision={};m_savedStructureRevision={};m_appendPage.clear();
     m_viewHistory.clear();m_viewHistoryIndex=-1;m_lastViewReason.clear();
     m_pageCount=0;m_currentPage=-1;m_targetPage=-1;m_dirty=false;m_readOnly=false;
     m_contentRevision=0;m_backedUpRevision=0;m_sidebarReady.clear();m_sidebarIcons.clear();
@@ -165,12 +168,14 @@ void MainWindow::activateTab(int index,bool load) {
     m_path=tab->path;m_readOnlyReason=tab->readOnlyReason;
     if(tab->loaded) {
         m_pageAnnotations=tab->annotations;m_savedAnnotations=tab->savedAnnotations;m_geometry=tab->geometry;
-        m_paperStyles=tab->paperStyles;m_paperDirty=tab->paperDirty;
+        m_paperStyles=tab->paperStyles;m_outline=tab->outline;m_outlineEditable=tab->outlineEditable;
+        m_structureRevision=tab->structureRevision;m_savedStructureRevision=tab->savedStructureRevision;
         m_editUndo=tab->undo;m_editRedo=tab->redo;m_historyBytes=tab->historyBytes;
         m_viewHistory=tab->viewHistory;m_viewHistoryIndex=tab->viewHistoryIndex;
         m_dirty=tab->dirty;m_readOnly=tab->readOnly;m_backupWarning=tab->backupWarning;
         m_contentRevision=tab->contentRevision;m_backedUpRevision=tab->backedUpRevision;
         m_pageCount=int(m_geometry.size());m_restoringView=true;
+        refreshOutlinePane();
         populateSidebarPages();
         m_view->setDocument(m_geometry,m_pageAnnotations);
         if(tab->viewState.valid)m_view->restoreViewState(tab->viewState);

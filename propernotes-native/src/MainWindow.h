@@ -5,6 +5,8 @@
 #include "AppPreferences.h"
 #include "BackupStore.h"
 #include "DocumentView.h"
+#include "OutlineData.h"
+#include "PdfDocument.h"
 
 #include <QMainWindow>
 #include <QIcon>
@@ -47,8 +49,8 @@ class WorkspaceStore;
 class FavoritesBar;
 class AnnotationListPane;
 class ReadingControls;
+class OutlinePane;
 struct FavoriteTool;
-enum class PaperStyle;
 
 class MainWindow final : public QMainWindow
 {
@@ -83,9 +85,23 @@ private:
     void chooseOpenFile();
     struct PaperPageOptions { QSizeF size; int count; PaperStyle style; };
     bool paperActionsReady() const;
-    std::optional<PaperPageOptions> choosePaperOptions(bool inserting, bool editingStyle);
+    std::optional<PaperPageOptions> choosePaperOptions(bool inserting, bool editingStyle, int referencePage = -1);
     void createPaperPdf();
-    void changePaperPages(bool insert);
+    void changePaperPages(bool insert, int page);
+    void insertPaperPage(int index, int referencePage);
+    void showPageActions(const QPoint& position);
+    void addOutlineEntry();
+    void editOutline(const OutlineTree& outline);
+    bool canEditStructure() const;
+    void refreshOutlinePane();
+    struct StructureEdit {
+        PdfDocument::StructureState before;
+        PdfDocument::StructureState after;
+        int index = -1;
+        int pageDelta = 0;
+    };
+    void performStructureEdit(StructureEdit edit, const QString& reason,
+                              std::function<bool(PdfDocument&)> operation, std::optional<bool> redo = {});
     void beginOpen(const QString& path, std::optional<PaperPageOptions> creation = {});
     void resolveUnsaved(const std::function<void()>& continuation);
     void saveFile(bool saveAs, std::function<void()> afterSuccess = {});
@@ -96,6 +112,16 @@ private:
     void changeZoom(qreal zoom, const QPointF& viewportAnchor);
     void fitWidth();
     void commitAnnotations(int page, const PageAnnotations& before, const PageAnnotations& after, const QString& reason, const QUuid& focus);
+    struct EditRecord {
+        int page;
+        PageAnnotations before, after;
+        QString reason;
+        QUuid focus;
+        qsizetype bytes;
+        std::optional<StructureEdit> structure;
+    };
+    void pushEditHistory(EditRecord record);
+    void refreshDirtyState();
     void editHistory(bool redo);
     void copySelectedObjects(bool cut);
     void pasteObjects();
@@ -157,6 +183,9 @@ private:
     DocumentView* m_view = nullptr;
     QListWidget* m_pages = nullptr;
     QTabWidget* m_navigationTabs = nullptr;
+    enum NavigationTab { OutlineTab, PagesTab, AnnotationsTab };
+    OutlinePane* m_outlinePane = nullptr;
+    QPointer<QToolButton> m_appendPage;
     AnnotationListPane* m_annotationList = nullptr;
     QSpinBox* m_pageNumber = nullptr;
     QDoubleSpinBox* m_width = nullptr;
@@ -248,7 +277,9 @@ private:
     QMap<int, PageAnnotations> m_savedAnnotations;
     QVector<PageGeometry> m_geometry;
     QVector<PaperStyle> m_paperStyles;
-    struct EditRecord { int page; PageAnnotations before; PageAnnotations after; QString reason; QUuid focus; qsizetype bytes; };
+    OutlineTree m_outline;
+    QUuid m_structureRevision, m_savedStructureRevision;
+    bool m_outlineEditable = false;
     QVector<EditRecord> m_editUndo;
     QVector<EditRecord> m_editRedo;
     struct ObjectClipboard {
@@ -270,6 +301,9 @@ private:
         QMap<int, PageAnnotations> savedAnnotations;
         QVector<PageGeometry> geometry;
         QVector<PaperStyle> paperStyles;
+        OutlineTree outline;
+        QUuid structureRevision, savedStructureRevision;
+        bool outlineEditable = false;
         QVector<EditRecord> undo, redo;
         qsizetype historyBytes = 0;
         QVector<DocumentView::ViewState> viewHistory;
@@ -278,7 +312,6 @@ private:
         quint64 contentRevision = 0, backedUpRevision = 0;
         qint64 nextBackupMs = 0;
         bool dirty = false, readOnly = false, loaded = false;
-        bool paperDirty = false;
         bool hadUnsavedChanges = false;
     };
     QVector<std::shared_ptr<TabState>> m_tabs;
@@ -334,7 +367,6 @@ private:
     int m_currentPage = -1;
     int m_targetPage = -1;
     bool m_dirty = false;
-    bool m_paperDirty = false;
     bool m_readOnly = false;
     bool m_fileBusy = false;
     bool m_rendering = false;

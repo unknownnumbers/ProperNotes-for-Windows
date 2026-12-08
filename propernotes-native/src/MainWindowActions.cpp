@@ -148,17 +148,9 @@ void MainWindow::commitAnnotations(int page, const PageAnnotations& before, cons
     m_pageAnnotations = std::move(candidate);
     m_annotationList->updatePageAnnotations(page, after);
     m_lastCommitAccepted = true;
-    for (const auto& record : std::as_const(m_editRedo)) m_historyBytes -= record.bytes;
-    m_editRedo.clear();
     const qsizetype bytes = modelBytes(before) + modelBytes(after);
-    m_editUndo.append({page, before, after, reason, focus, bytes});
-    m_historyBytes += bytes;
-    constexpr qsizetype HistoryBudget = 256 * 1024 * 1024;
-    while (m_editUndo.size() > 256 || (m_historyBytes > HistoryBudget && m_editUndo.size() > 1)) {
-        m_historyBytes -= m_editUndo.front().bytes;
-        m_editUndo.removeFirst();
-    }
-    m_dirty = m_paperDirty || m_pageAnnotations != m_savedAnnotations;
+    pushEditHistory({page, before, after, reason, focus, bytes, {}});
+    refreshDirtyState();
     ++m_contentRevision;
     m_sidebarReady.remove(page);
     if (auto* item = m_pages->item(page)) item->setIcon(m_sidebarPlaceholder);
@@ -168,6 +160,24 @@ void MainWindow::commitAnnotations(int page, const PageAnnotations& before, cons
     scheduleWorkspaceSave();
 }
 
+void MainWindow::pushEditHistory(EditRecord record)
+{
+    for (const auto& redo : std::as_const(m_editRedo)) m_historyBytes -= redo.bytes;
+    m_editRedo.clear();
+    m_historyBytes += record.bytes;
+    m_editUndo.append(std::move(record));
+    constexpr qsizetype HistoryBudget = 256 * 1024 * 1024;
+    while (m_editUndo.size() > 256 || (m_historyBytes > HistoryBudget && m_editUndo.size() > 1)) {
+        m_historyBytes -= m_editUndo.front().bytes;
+        m_editUndo.removeFirst();
+    }
+}
+
+void MainWindow::refreshDirtyState()
+{
+    m_dirty = m_structureRevision != m_savedStructureRevision || m_pageAnnotations != m_savedAnnotations;
+}
+
 void MainWindow::editHistory(bool redo)
 {
     if (m_fileBusy || m_readOnly || m_view->isTextEditing()) return;
@@ -175,6 +185,10 @@ void MainWindow::editHistory(bool redo)
     auto& source = redo ? m_editRedo : m_editUndo;
     auto& destination = redo ? m_editUndo : m_editRedo;
     if (source.isEmpty()) return;
+    if (source.back().structure) {
+        performStructureEdit(*source.back().structure, source.back().reason, {}, redo);
+        return;
+    }
     const auto record = source.takeLast();
     const auto value = redo ? record.after : record.before;
     m_pageAnnotations.insert(record.page, value);
@@ -182,7 +196,7 @@ void MainWindow::editHistory(bool redo)
     destination.append(record);
     m_view->updatePageAnnotations(record.page, value);
     ++m_contentRevision;
-    m_dirty = m_paperDirty || m_pageAnnotations != m_savedAnnotations;
+    refreshDirtyState();
     m_sidebarReady.remove(record.page);
     if (auto* item = m_pages->item(record.page)) item->setIcon(m_sidebarPlaceholder);
     m_sidebarPreviewTimer->start();
@@ -703,7 +717,7 @@ void MainWindow::refreshSidebarPreview()
 
     // Row geometry is ordered because this is a flat list with a fixed icon size.
     int first = 0;
-    int end = m_pages->count();
+    int end = m_pageCount;
     while (first < end) {
         const int middle = first + (end - first) / 2;
         if (rowRect(middle).bottom() < viewport.top()) first = middle + 1;
@@ -711,7 +725,7 @@ void MainWindow::refreshSidebarPreview()
     }
 
     const QSize maximumSize = m_pages->iconSize();
-    for (int page = first; page < m_pages->count(); ++page) {
+    for (int page = first; page < m_pageCount; ++page) {
         const QRect row = rowRect(page);
         if (row.top() > viewport.bottom()) break;
         if (m_sidebarReady.contains(page)) continue;

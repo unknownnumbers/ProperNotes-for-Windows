@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "OutlinePane.h"
+
+#include <QDropEvent>
+#include <QHash>
+#include <QInputDialog>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QScrollBar>
+#include <QSignalBlocker>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
+#include <QVBoxLayout>
+
+#include <utility>
+
+namespace propernotes {
+namespace {
+
+constexpr int IdRole = Qt::UserRole;
+constexpr int PageRole = Qt::UserRole + 1;
+
+quint64 itemId(const QTreeWidgetItem* item)
+{
+    return item ? item->data(0, IdRole).toULongLong() : 0;
+}
+
+struct EntryLocation {
+    OutlineTree* siblings = nullptr;
+    qsizetype index = 0;
+};
+
+EntryLocation locate(OutlineTree& entries, quint64 id)
+{
+    for (qsizetype index = 0; index < entries.size(); ++index) {
+        auto& entry = entries[index];
+        if (entry.id == id) return {&entries, index};
+        const auto nested = locate(entry.children, id);
+        if (nested.siblings) return nested;
+    }
+    return {};
+}
+
+void buildItems(QTreeWidgetItem* parent, const OutlineTree& entries, const QHash<quint64, bool>& expanded,
+                quint64 selectedId, QTreeWidgetItem*& selected)
+{
+    for (const auto& entry : entries) {
+        auto* item = new QTreeWidgetItem(parent);
+        const QString displayTitle = entry.title.isEmpty() ? QStringLiteral("未命名目录项") : entry.title;
+        item->setText(0, displayTitle);
+        item->setData(0, IdRole, entry.id);
+        item->setData(0, PageRole, entry.page);
+        const QString destination = entry.page >= 0 ? QStringLiteral("第 %1 页").arg(entry.page + 1) :
+            QStringLiteral("此条目没有本 PDF 的页面跳转。");
+        item->setToolTip(0, QStringLiteral("<p>%1<br>%2</p>").arg(displayTitle.toHtmlEscaped(), destination));
+        item->setSizeHint(0, QSize(0, 32));
+        buildItems(item, entry.children, expanded, selectedId, selected);
+        item->setExpanded(expanded.value(entry.id, false));
+        if (entry.id == selectedId) selected = item;
+    }
+}
+
+} // namespace
+
+class OutlinePane::TreeWidget final : public QTreeWidget {
+public:
+    explicit TreeWidget(OutlinePane* pane) : QTreeWidget(pane), m_pane(pane) {}
+
+protected:
+    void startDrag(Qt::DropActions supportedActions) override
+    {
+        m_draggedId = itemId(currentItem());
+        m_dragGeneration = m_pane->m_generation;
+        QTreeWidget::startDrag(supportedActions);
+    }
+
+    void dropEvent(QDropEvent* event) override
+    {
+        if (event->source() != this || dragDropMode() != InternalMove ||
+            !(event->possibleActions() & Qt::MoveAction)) {
+            event->ignore();
+            return;
+        }
+
+        const auto* target = itemAt(event->position().toPoint());
+        const quint64 targetId = itemId(target);
+        DropPlace place = DropPlace::Root;
+        if (target && dropIndicatorPosition() != OnViewport) {
+            place = dropIndicatorPosition() == AboveItem ? DropPlace::Before :
+                    dropIndicatorPosition() == BelowItem ? DropPlace::After : DropPlace::Child;
+        }
+
+        // Qt skips its own move for an accepted event and clears its drag state.
+        // Only the worker's accepted PDF tree should change the visible items.
+        event->setDropAction(Qt::MoveAction);
+        event->accept();
+        QTreeWidget::dropEvent(event);
+        if (m_dragGeneration == m_pane->m_generation)
+            m_pane->offerMove(m_draggedId, targetId, place);
+    }
+
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && currentItem()) {
+            const int page = currentItem()->data(0, PageRole).toInt();
+            if (page >= 0) Q_EMIT m_pane->pageActivated(page);
+            event->accept();
+            return;
+        }
+        QTreeWidget::keyPressEvent(event);
+    }
+
+private:
+    OutlinePane* m_pane;
+    quint64 m_draggedId = 0;
+    quint64 m_dragGeneration = 0;
+};
+
+OutlinePane::OutlinePane(QWidget* parent) : QWidget(parent)
+{
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(4, 4, 4, 4);
+    m_add = new QPushButton(QStringLiteral("添加目录项"), this);
+    m_add->setToolTip(QStringLiteral("为当前页面创建跳转标题"));
+    layout->addWidget(m_add);
+
+    m_tree = new TreeWidget(this);
+    m_tree->setAccessibleName(QStringLiteral("PDF 目录"));
+    m_tree->setHeaderHidden(true);
+    m_tree->setRootIsDecorated(true);
+    m_tree->setIndentation(14);
+    m_tree->setUniformRowHeights(true);
+    m_tree->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_tree->setTextElideMode(Qt::ElideRight);
+    m_tree->setAutoExpandDelay(650);
+    m_tree->setDragDropOverwriteMode(false);
+    m_tree->setDefaultDropAction(Qt::MoveAction);
+    m_tree->setDropIndicatorShown(true);
+    m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    layout->addWidget(m_tree, 1);
+
+    m_empty = new QLabel(this);
+    m_empty->setTextFormat(Qt::PlainText);
+    m_empty->setWordWrap(true);
+    m_empty->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    layout->addWidget(m_empty, 1);
+
+    connect(m_add, &QPushButton::clicked, this, &OutlinePane::addRequested);
+    connect(m_tree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) {
+        const int page = item->data(0, PageRole).toInt();
+        if (page >= 0) Q_EMIT pageActivated(page);
+    });
+    connect(m_tree, &QWidget::customContextMenuRequested, this, &OutlinePane::openItemMenu);
+    clearOutline();
+}
+
+void OutlinePane::setOutline(const OutlineTree& outline, bool writable)
+{
+    ++m_generation;
+    m_outline = outline;
+    m_hasDocument = true;
+    const quint64 selectedId = itemId(m_tree->currentItem());
+    const int scrollValue = m_tree->verticalScrollBar()->value();
+    QHash<quint64, bool> expanded;
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) expanded.insert(itemId(*it), (*it)->isExpanded());
+
+    const QSignalBlocker blocked(m_tree);
+    m_tree->clear();
+    QTreeWidgetItem* selected = nullptr;
+    buildItems(m_tree->invisibleRootItem(), m_outline, expanded, selectedId, selected);
+    if (selected) m_tree->setCurrentItem(selected);
+    m_tree->verticalScrollBar()->setValue(scrollValue);
+    m_tree->setVisible(!m_outline.isEmpty());
+    m_empty->setVisible(m_outline.isEmpty());
+    m_empty->setText(QStringLiteral("本 PDF 没有目录项。"));
+    setWritable(writable);
+}
+
+void OutlinePane::clearOutline()
+{
+    ++m_generation;
+    m_outline.clear();
+    m_hasDocument = false;
+    const QSignalBlocker blocked(m_tree);
+    m_tree->clear();
+    m_tree->hide();
+    m_empty->setText(QStringLiteral("打开 PDF 后可查看目录。"));
+    m_empty->show();
+    setWritable(false);
+}
+
+void OutlinePane::setWritable(bool writable)
+{
+    m_writable = writable && m_hasDocument;
+    m_add->setEnabled(m_writable);
+    const auto mode = m_writable ? QAbstractItemView::InternalMove : QAbstractItemView::NoDragDrop;
+    if (m_tree->dragDropMode() != mode) m_tree->setDragDropMode(mode);
+}
+
+void OutlinePane::openItemMenu(const QPoint& position)
+{
+    if (!m_writable) return;
+    auto* item = m_tree->itemAt(position);
+    if (!item) return;
+    m_tree->setCurrentItem(item);
+    const quint64 id = itemId(item);
+    const quint64 generation = m_generation;
+    QMenu menu(this);
+    auto* rename = menu.addAction(QStringLiteral("重命名…"));
+    auto* remove = menu.addAction(item->childCount() == 0 ? QStringLiteral("删除目录项") :
+                                                             QStringLiteral("删除此项及子项"));
+    const auto* chosen = menu.exec(m_tree->viewport()->mapToGlobal(position));
+    if (!chosen || !m_writable || generation != m_generation) return;
+
+    OutlineTree proposed = m_outline;
+    const auto entry = locate(proposed, id);
+    if (!entry.siblings) return;
+    if (chosen == rename) {
+        auto& title = (*entry.siblings)[entry.index].title;
+        bool ok = false;
+        const QString replacement = QInputDialog::getText(this, QStringLiteral("重命名目录项"), QStringLiteral("标题"),
+            QLineEdit::Normal, title, &ok).trimmed();
+        if (!ok || title == replacement || !m_writable || generation != m_generation) return;
+        if (replacement.isEmpty() || replacement.size() > MaxOutlineTitleLength) {
+            QMessageBox::information(this, QStringLiteral("重命名目录项"),
+                QStringLiteral("请输入标题，最多 %1 个字符。").arg(MaxOutlineTitleLength));
+            return;
+        }
+        title = replacement;
+    } else if (chosen == remove) {
+        entry.siblings->removeAt(entry.index);
+    }
+    Q_EMIT outlineEdited(proposed);
+}
+
+void OutlinePane::offerMove(quint64 sourceId, quint64 targetId, DropPlace place)
+{
+    if (!m_writable || sourceId == 0) return;
+    OutlineTree proposed = m_outline;
+    const auto source = locate(proposed, sourceId);
+    if (!source.siblings) return;
+    auto moved = source.siblings->takeAt(source.index);
+    if (place == DropPlace::Root) {
+        proposed.append(std::move(moved));
+    } else {
+        // Looking up the destination after removing the source rejects drops
+        // onto the dragged subtree and gives the shifted sibling index.
+        const auto target = locate(proposed, targetId);
+        if (!target.siblings) return;
+        if (place == DropPlace::Child)
+            (*target.siblings)[target.index].children.append(std::move(moved));
+        else
+            target.siblings->insert(target.index + (place == DropPlace::After ? 1 : 0), std::move(moved));
+    }
+    if (proposed != m_outline) Q_EMIT outlineEdited(proposed);
+}
+
+} // namespace propernotes

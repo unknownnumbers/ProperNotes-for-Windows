@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "MainWindow.h"
 #include "AnnotationListPane.h"
+#include "OutlinePane.h"
 #include "InkCanvas.h"
 #include "PdfDocument.h"
 #include "SettingsDialog.h"
@@ -72,6 +73,9 @@ struct OpenResult {
     QVector<PageGeometry> geometry;
     QMap<int, PageAnnotations> annotations;
     QVector<PaperStyle> paperStyles;
+    OutlineTree outline;
+    QUuid structureRevision;
+    bool outlineEditable = false;
     qint64 fileSize = -1;
     QDateTime modifiedUtc;
 };
@@ -719,8 +723,12 @@ void MainWindow::updateUi()
     const bool preferencesReady = !m_preferencesBusy && !m_backupBusy && !m_fileBusy && m_preferencesWritable && !m_closingAll;
     m_openAction->setEnabled(filesReady);
     m_newPaperAction->setEnabled(paperActionsReady());
-    m_insertPaperAction->setEnabled(editable && paperActionsReady());
-    m_paperStyleAction->setEnabled(editable && paperActionsReady());
+    const bool structureEditable = canEditStructure();
+    m_insertPaperAction->setEnabled(structureEditable);
+    m_paperStyleAction->setEnabled(structureEditable);
+    if (m_appendPage) m_appendPage->setEnabled(structureEditable);
+    m_outlinePane->setEnabled(ready);
+    m_outlinePane->setWritable(structureEditable && m_outlineEditable);
     m_saveAction->setEnabled(editable && filesReady && (m_dirty || textEditing));
     m_saveAsAction->setEnabled(editable && filesReady);
     m_settingsAction->setEnabled(filesReady && m_preferencesLoaded);
@@ -739,8 +747,10 @@ void MainWindow::updateUi()
     m_followAction->setEnabled(preferencesReady);
     m_editTextMarkupsAction->setEnabled(preferencesReady);
     m_layout->setEnabled(preferencesReady && ready);
-    m_undoAction->setEnabled(editable && !textEditing && !m_editUndo.isEmpty());
-    m_redoAction->setEnabled(editable && !textEditing && !m_editRedo.isEmpty());
+    m_undoAction->setEnabled(editable && !textEditing && !m_editUndo.isEmpty() &&
+                            (!m_editUndo.back().structure || structureEditable));
+    m_redoAction->setEnabled(editable && !textEditing && !m_editRedo.isEmpty() &&
+                            (!m_editRedo.back().structure || structureEditable));
     m_backAction->setEnabled(ready && m_viewHistoryIndex > 0);
     m_forwardAction->setEnabled(ready && m_viewHistoryIndex + 1 < m_viewHistory.size());
     m_previousAction->setEnabled(ready && m_currentPage > 0);
@@ -895,6 +905,8 @@ void MainWindow::beginOpen(const QString& path, std::optional<PaperPageOptions> 
                     else {
                         result.path=candidate->currentPath();result.pageCount=candidate->pageCount();
                         result.readOnly=candidate->isReadOnly();result.readOnlyReason=candidate->readOnlyReason();
+                        result.outline=candidate->outline();result.outlineEditable=candidate->outlineEditable();
+                        result.structureRevision=candidate->structureRevision();
                         const QFileInfo info(result.path);result.fileSize=info.size();result.modifiedUtc=info.lastModified().toUTC();
                         result.ok=true;session->document=std::move(candidate);
                     }
@@ -929,7 +941,10 @@ void MainWindow::beginOpen(const QString& path, std::optional<PaperPageOptions> 
             window->m_path=result.path;window->m_readOnly=result.readOnly;window->m_readOnlyReason=result.readOnlyReason;
             window->m_pageCount=result.pageCount;window->m_currentPage=0;window->m_targetPage=0;
             window->m_pageAnnotations=result.annotations;window->m_savedAnnotations=result.annotations;window->m_geometry=result.geometry;
-            window->m_paperStyles=result.paperStyles;window->m_paperDirty=false;
+            window->m_paperStyles=result.paperStyles;
+            window->m_outline=result.outline;window->m_outlineEditable=result.outlineEditable;
+            window->m_outlinePane->clearOutline();window->refreshOutlinePane();
+            window->m_structureRevision=window->m_savedStructureRevision=result.structureRevision;
             window->m_dirty=false;++window->m_documentGeneration;window->m_contentRevision=0;window->m_backedUpRevision=0;window->m_backupWarning.clear();
             window->m_editUndo.clear();window->m_editRedo.clear();window->m_historyBytes=0;
             window->m_viewHistory.clear();window->m_viewHistoryIndex=-1;window->m_lastViewReason.clear();
@@ -1067,6 +1082,8 @@ void MainWindow::performSave(const QString& path, const QByteArray& expectedTarg
         bool ok = false;
         QString error;
         QString savedPath;
+        OutlineTree savedOutline;
+        bool outlineEditable = false;
         qint64 savedSize=-1;
         QDateTime savedModifiedUtc;
         try {
@@ -1085,13 +1102,15 @@ void MainWindow::performSave(const QString& path, const QByteArray& expectedTarg
                     ok = session->document->save(path, expectedTargetSha256);
                     error = ok ? QString() : session->document->lastError();
                     savedPath = session->document->currentPath();
-                    if(ok){const QFileInfo info(savedPath);savedSize=info.size();savedModifiedUtc=info.lastModified().toUTC();}
+                    if(ok){const QFileInfo info(savedPath);savedSize=info.size();savedModifiedUtc=info.lastModified().toUTC();
+                        savedOutline=session->document->outline();outlineEditable=session->document->outlineEditable();}
                 }
             }
         } catch (...) { error = exceptionText(); }
         if (!window)
             return;
-        QMetaObject::invokeMethod(window.data(), [window, ok, savedPath, error, snapshot, savedSize, savedModifiedUtc] {
+        QMetaObject::invokeMethod(window.data(), [window, ok, savedPath, error, snapshot, savedSize, savedModifiedUtc,
+                                                 savedOutline=std::move(savedOutline), outlineEditable] {
             if (!window)
                 return;
             auto continuation = std::move(window->m_afterSave);
@@ -1102,8 +1121,11 @@ void MainWindow::performSave(const QString& path, const QByteArray& expectedTarg
                     window->m_backedUpRevision = 0;
                 window->m_path = savedPath;
                 window->m_savedAnnotations = snapshot;
-                window->m_paperDirty = false;
-                window->m_dirty = window->m_pageAnnotations != snapshot;
+                window->m_savedStructureRevision = window->m_structureRevision;
+                window->m_outline = savedOutline;
+                window->m_outlineEditable = outlineEditable;
+                window->refreshOutlinePane();
+                window->refreshDirtyState();
                 window->m_resumeRenderAfterSaveFailure = false;
                 window->rememberOpenedFile(true,oldPath);
                 ReadingEntry entry;entry.path=savedPath;entry.fileSize=savedSize;entry.modifiedUtc=savedModifiedUtc;

@@ -7,6 +7,7 @@
 #include <QStringList>
 #include "ToolPreferences.h"
 #include "FavoriteTools.h"
+#include "PaperStyles.h"
 
 namespace propernotes {
 
@@ -28,6 +29,7 @@ struct AppPreferenceValues {
     qreal penWidthPt = 2.5;
     ToolPreferences tools;
     bool editTextMarkups = true;
+    PaperStyle defaultPaperStyle = PaperStyle::Blank;
     QVector<FavoriteTool> favorites = defaultFavoriteTools();
     FavoritesBarPreferences favoritesBar;
     int backupIntervalMinutes = 5;

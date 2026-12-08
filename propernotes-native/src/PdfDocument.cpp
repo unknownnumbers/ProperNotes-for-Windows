@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "PdfDocument.h"
+#include "PdfOutline.h"
 
 #include <pdfannotation.h>
 #include <pdfcatalog.h>
@@ -38,6 +39,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -724,8 +726,9 @@ struct LoadedState {
     QHash<QUuid, OwnedAnnotation> owned;
     std::optional<Reference> privateData;
     QHash<QUuid, QByteArray> textAppearanceHashes;
-    std::set<Reference> supersededPaperStreams;
+    std::set<Reference> supersededStructureObjects;
     QUuid pageEditRevision;
+    bool pendingStructure = false;
     QString readOnlyReason;
 };
 
@@ -1759,11 +1762,10 @@ pdf::PDFDocument withAnnotations(const LoadedState& state)
 pdf::PDFDocument compactSupersededOwnedObjects(const LoadedState& previous,
                                                const pdf::PDFDocument& output)
 {
-    // These references were established by validating the native metadata and
-    // matching Ink/AP records on open. Never infer ownership merely because an
-    // arbitrary original PDF object is unreachable.
+    // Only remove objects retired by a known edit or validated as owned.
+    // An object that was already orphaned in the source remains untouched.
     std::set<Reference> candidates;
-    candidates.insert(previous.supersededPaperStreams.cbegin(), previous.supersededPaperStreams.cend());
+    candidates.insert(previous.supersededStructureObjects.cbegin(), previous.supersededStructureObjects.cend());
     if (previous.privateData)
         candidates.insert(*previous.privateData);
     for (const auto& owned : previous.owned) {
@@ -1810,7 +1812,7 @@ pdf::PDFDocument compactSupersededOwnedObjects(const LoadedState& previous,
 struct PdfCandidate {
     QByteArray bytes;
     QByteArray hash;
-    std::unique_ptr<LoadedState> verified;
+    std::shared_ptr<LoadedState> verified;
 };
 
 void verifyPageEdits(const LoadedState& original, const LoadedState& reread);
@@ -1829,12 +1831,19 @@ PdfCandidate buildVerifiedCandidate(const LoadedState& state)
     buffer.close();
     if (candidate.bytes.isEmpty() || candidate.bytes.size() > MaxFileBytes)
         fail(QStringLiteral("输出 PDF 大小超出此原型范围, 未覆盖原文件."));
-    candidate.verified = std::make_unique<LoadedState>(loadState(candidate.bytes));
+    candidate.verified = std::make_shared<LoadedState>(loadState(candidate.bytes));
     if (!candidate.verified->readOnlyReason.isEmpty()
         || editData(candidate.verified->pages) != editData(state.pages))
         fail(QStringLiteral("写入后重新读取校验失败, 未覆盖原文件."));
-    if (!state.pageEditRevision.isNull())
+    if (state.pendingStructure) {
         verifyPageEdits(state, *candidate.verified);
+        bool outlineWasEditable = false;
+        bool outlineIsEditable = false;
+        const auto before = readPdfOutline(state.base, &outlineWasEditable);
+        const auto after = readPdfOutline(candidate.verified->base, &outlineIsEditable);
+        if ((outlineWasEditable && !outlineIsEditable) || !equivalentOutline(before, after))
+            fail(QStringLiteral("重新读取时目录校验失败，未覆盖原文件。"));
+    }
     candidate.hash = sha256(candidate.bytes);
     return candidate;
 }
@@ -2010,67 +2019,118 @@ void applyPaperLayer(const pdf::PDFDocument& document, DictBuilder& page, const 
     put(page, "Contents", layeredContents(document, layer));
 }
 
-void shiftPageLabels(pdf::PDFDocumentBuilder& builder, const pdf::PDFDocument& source,
-                     const Dictionary& catalog, int index, int count, int oldCount)
+using PageLabelRuns = std::map<pdf::PDFInteger, Object>;
+
+[[noreturn]] void invalidPageLabels()
 {
-    if (index == oldCount || !catalog.hasKey("PageLabels"))
-        return;
-    // Page-label runs use numeric positions, unlike local destinations which
-    // refer to the actual pages. Preserve the label definitions and move their
-    // starting indices along with the old pages.
-    const auto invalidLabels = [] {
-        fail(QStringLiteral("PDF 自定义页码索引无效，未插入页面。"));
-    };
-    std::map<pdf::PDFInteger, Object> labels;
+    fail(QStringLiteral("PDF 自定义页码索引无效，未修改页面。"));
+}
+
+PageLabelRuns readPageLabels(const pdf::PDFDocument& source, const Dictionary& catalog, int pageCount)
+{
+    PageLabelRuns labels;
     std::set<Reference> visited;
     std::vector<Object> pending { catalog.get("PageLabels") };
     while (!pending.empty()) {
         Object current = std::move(pending.back());
         pending.pop_back();
         if (current.isReference() && !visited.insert(current.getReference()).second)
-            invalidLabels();
+            invalidPageLabels();
         const auto* node = source.getDictionaryFromObject(current);
         if (!node || !hasOnlyKeys(*node, { "Nums", "Kids", "Limits" })
             || node->hasKey("Nums") == node->hasKey("Kids"))
-            invalidLabels();
+            invalidPageLabels();
         if (node->hasKey("Kids")) {
             const auto& kids = source.getObject(node->get("Kids"));
             if (!kids.isArray())
-                invalidLabels();
+                invalidPageLabels();
             for (const Object& child : *kids.getArray())
                 pending.push_back(child);
             continue;
         }
         const auto& nums = source.getObject(node->get("Nums"));
         if (!nums.isArray() || (nums.getArray()->getCount() % 2) != 0)
-            invalidLabels();
+            invalidPageLabels();
         for (size_t pos = 0; pos < nums.getArray()->getCount(); pos += 2) {
             const auto& key = source.getObject(nums.getArray()->getItem(pos));
             const auto& label = nums.getArray()->getItem(pos + 1);
-            if (!key.isInt() || key.getInteger() < 0 || key.getInteger() >= oldCount
+            if (!key.isInt() || key.getInteger() < 0 || key.getInteger() >= pageCount
                 || !source.getDictionaryFromObject(label)
                 || !labels.emplace(key.getInteger(), label).second)
-                invalidLabels();
+                invalidPageLabels();
         }
     }
     if (labels.empty() || labels.cbegin()->first != 0)
-        invalidLabels();
-    pdf::PDFArrayBuilder shifted;
-    if (index == 0) {
-        DictBuilder decimal;
-        put(decimal, "S", Object::createName(QByteArray("D")));
-        shifted.appendItem(Object::createInteger(0));
-        shifted.appendItem(Object::createDictionary(std::move(decimal)));
-    }
+        invalidPageLabels();
+    return labels;
+}
+
+void writePageLabels(pdf::PDFDocumentBuilder& builder, const Dictionary& catalog, const PageLabelRuns& labels)
+{
+    pdf::PDFArrayBuilder nums;
     for (const auto& [key, label] : labels) {
-        shifted.appendItem(Object::createInteger(key >= index ? key + count : key));
-        shifted.appendItem(label);
+        nums.appendItem(Object::createInteger(key));
+        nums.appendItem(label);
     }
     DictBuilder tree;
-    put(tree, "Nums", Object::createArray(std::move(shifted)));
+    put(tree, "Nums", Object::createArray(std::move(nums)));
     DictBuilder updated(catalog);
     put(updated, "PageLabels", Object::createDictionary(std::move(tree)));
     builder.setObject(builder.getCatalogReference(), Object::createDictionary(std::move(updated)));
+}
+
+void shiftPageLabels(pdf::PDFDocumentBuilder& builder, const pdf::PDFDocument& source,
+                     const Dictionary& catalog, int index, int count, int oldCount)
+{
+    if (index == oldCount || !catalog.hasKey("PageLabels"))
+        return;
+    // Page labels use numeric page positions; local destinations use references.
+    const auto labels = readPageLabels(source, catalog, oldCount);
+    PageLabelRuns shifted;
+    if (index == 0) {
+        DictBuilder decimal;
+        put(decimal, "S", Object::createName(QByteArray("D")));
+        shifted.emplace(0, Object::createDictionary(std::move(decimal)));
+    }
+    for (const auto& [key, label] : labels)
+        shifted.emplace(key >= index ? key + count : key, label);
+    writePageLabels(builder, catalog, shifted);
+}
+
+void removePageLabel(pdf::PDFDocumentBuilder& builder, const pdf::PDFDocument& source,
+                     const Dictionary& catalog, int index, int oldCount)
+{
+    if (!catalog.hasKey("PageLabels"))
+        return;
+    const auto labels = readPageLabels(source, catalog, oldCount);
+    PageLabelRuns shifted;
+    for (const auto& [key, label] : labels) {
+        if (key != index)
+            shifted.emplace(key > index ? key - 1 : key, label);
+    }
+    const auto nextRun = labels.upper_bound(index);
+    if (index + 1 < oldCount && (nextRun == labels.cend() || nextRun->first > index + 1)) {
+        // Split a numbered run here so the next surviving page keeps its label.
+        const auto current = std::prev(nextRun);
+        const auto* label = source.getDictionaryFromObject(current->second);
+        if (!label)
+            invalidPageLabels();
+        if (label->hasKey("S")) {
+            const auto& start = source.getObject(label->get("St"));
+            if (!start.isNull() && (!start.isInt() || start.getInteger() < 1))
+                invalidPageLabels();
+            const pdf::PDFInteger first = start.isNull() ? 1 : start.getInteger();
+            const auto offset = index + 1 - current->first;
+            if (first > std::numeric_limits<pdf::PDFInteger>::max() - offset)
+                invalidPageLabels();
+            DictBuilder resumed(*label);
+            put(resumed, "St", Object::createInteger(first + offset));
+            shifted.emplace(index, Object::createDictionary(std::move(resumed)));
+        } else if (current->first == index) {
+            shifted.emplace(index, current->second);
+        }
+    }
+    writePageLabels(builder, catalog, shifted);
 }
 
 pdf::PDFDocument insertPaperPages(const pdf::PDFDocument& source, int index, const QSizeF& size,
@@ -2184,6 +2244,127 @@ pdf::PDFDocument insertPaperPages(const pdf::PDFDocument& source, int index, con
     return result;
 }
 
+pdf::PDFDocument removePageFromTree(const pdf::PDFDocument& source, int index)
+{
+    const int pageCount = int(source.getCatalog()->getPageCount());
+    const auto invalidTree = [] {
+        fail(QStringLiteral("PDF 页树结构不一致，未删除页面。"));
+    };
+    const auto* catalog = catalogDictionary(source);
+    if (!catalog || !catalog->get("Pages").isReference())
+        invalidTree();
+    if (catalog->hasKey("DPartRoot"))
+        fail(QStringLiteral("此 PDF 有文档分部结构，暂无法安全删除页面。"));
+
+    const Reference root = catalog->get("Pages").getReference();
+    const auto* page = source.getCatalog()->getPage(size_t(index));
+    const auto* pageData = pageDictionary(source, page);
+    if (!pageData || !pageData->get("Parent").isReference())
+        invalidTree();
+    Reference child = page->getPageReference();
+    Reference node = pageData->get("Parent").getReference();
+    bool unlinkChild = true;
+    std::set<Reference> visited;
+    pdf::PDFDocumentBuilder builder(&source);
+    removePageLabel(builder, source, *catalog, index, pageCount);
+    for (;;) {
+        const auto* dictionary = source.getDictionaryFromObject(Object::createReference(node));
+        if (!dictionary || !visited.insert(node).second || stringValue(source, dictionary->get("Type")) != "Pages")
+            invalidTree();
+        const auto& children = source.getObject(dictionary->get("Kids"));
+        const auto& count = source.getObject(dictionary->get("Count"));
+        if (!children.isArray() || !count.isInt() || count.getInteger() < 1 || count.getInteger() > pageCount
+            || (node == root && count.getInteger() != pageCount))
+            invalidTree();
+        const auto& kids = *children.getArray();
+        const auto childObject = Object::createReference(child);
+        if (std::count(kids.begin(), kids.end(), childObject) != 1)
+            invalidTree();
+
+        const auto remaining = count.getInteger() - 1;
+        if (remaining != 0) {
+            DictBuilder updated(*dictionary);
+            put(updated, "Count", Object::createInteger(remaining));
+            if (unlinkChild) {
+                pdf::PDFArrayBuilder remainingKids;
+                for (const auto& kid : kids) {
+                    if (kid != childObject)
+                        remainingKids.appendItem(kid);
+                }
+                put(updated, "Kids", Object::createArray(std::move(remainingKids)));
+            }
+            builder.setObject(node, Object::createDictionary(std::move(updated)));
+        }
+        if (node == root)
+            break;
+        if (!dictionary->get("Parent").isReference())
+            invalidTree();
+        unlinkChild = remaining == 0;
+        child = node;
+        node = dictionary->get("Parent").getReference();
+    }
+    auto result = builder.build();
+    if (result.getCatalog()->getPageCount() != size_t(pageCount - 1))
+        invalidTree();
+    for (int p = 0; p < pageCount - 1; ++p) {
+        const auto* surviving = source.getCatalog()->getPage(size_t(p < index ? p : p + 1));
+        if (result.getCatalog()->getPage(size_t(p))->getPageReference() != surviving->getPageReference())
+            invalidTree();
+    }
+    return result;
+}
+
+std::set<Reference> reachableObjects(const pdf::PDFDocument& document)
+{
+    const auto& storage = document.getStorage();
+    return pdf::PDFObjectUtils::getReferences({ storage.getTrailerDictionary() }, storage);
+}
+
+std::shared_ptr<LoadedState> stageStructure(const LoadedState& previous, const pdf::PDFDocument& base)
+{
+    auto changed = std::make_shared<LoadedState>();
+    changed->base = base;
+    changed->pages = previous.pages;
+    changed->owned = previous.owned;
+    changed->privateData = previous.privateData;
+    changed->textAppearanceHashes = previous.textAppearanceHashes;
+    changed->supersededStructureObjects = previous.supersededStructureObjects;
+    changed->pageEditRevision = QUuid::createUuid();
+    changed->pendingStructure = true;
+    changed->readOnlyReason = previous.readOnlyReason;
+    return changed;
+}
+
+void retireStructureObjects(LoadedState& changed, const pdf::PDFDocument& before, const std::set<Reference>& remaining)
+{
+    const auto original = reachableObjects(before);
+    auto& retired = changed.supersededStructureObjects;
+    std::set_difference(original.cbegin(), original.cend(), remaining.cbegin(), remaining.cend(),
+                        std::inserter(retired, retired.end()));
+}
+
+qsizetype estimatedSnapshotBytes(const LoadedState& state)
+{
+    const auto& objects = state.base.getStorage().getObjects();
+    qsizetype bytes = qsizetype(objects.size()) * qsizetype(sizeof(pdf::PDFObjectStorage::Entry));
+    bytes += state.pages.size() * qsizetype(sizeof(pdf::PDFPage) + sizeof(PageAnnotations));
+    for (const auto& item : objects) {
+        // Content buffers are shared across copies of one PDF. Counting them
+        // here also bounds history retention across saves that rebuild storage.
+        if (item.object.isStream()) bytes += item.object.getStream()->getContent()->size();
+    }
+    for (const auto& page : state.pages) {
+        bytes += page.strokes.size() * qsizetype(sizeof(InkStroke));
+        bytes += page.textBoxes.size() * qsizetype(sizeof(TextBox));
+        bytes += page.textMarkups.size() * qsizetype(sizeof(TextMarkup));
+        bytes += page.shapes.size() * qsizetype(sizeof(ShapeAnnotation));
+        for (const auto& stroke : page.strokes) bytes += stroke.points.size() * qsizetype(sizeof(InkPoint));
+        for (const auto& box : page.textBoxes) bytes += (box.text.size() + box.fontFamily.size()) * 2;
+        for (const auto& markup : page.textMarkups) bytes += markup.quads.size() * qsizetype(sizeof(TextMarkupQuad));
+    }
+    return bytes;
+}
+
 void verifyPageEdits(const LoadedState& original, const LoadedState& reread)
 {
     const auto reject = [] {
@@ -2218,10 +2399,23 @@ void verifyPageEdits(const LoadedState& original, const LoadedState& reread)
 }
 } // namespace
 
+class PdfDocument::StructureSnapshot final {
+    friend class PdfDocument;
+public:
+    StructureSnapshot(std::shared_ptr<const LoadedState> current, const QUuid& owner)
+        : state(std::move(current)), documentId(owner), estimatedBytes(estimatedSnapshotBytes(*state)) {}
+
+private:
+    std::shared_ptr<const LoadedState> state;
+    QUuid documentId;
+    qsizetype estimatedBytes;
+};
+
 struct PdfDocument::Impl {
-    std::unique_ptr<LoadedState> state;
+    std::shared_ptr<LoadedState> state;
     QString path;
     QByteArray sourceSha256;
+    QUuid documentId;
     QString error;
     bool modified = false;
 };
@@ -2236,8 +2430,9 @@ bool PdfDocument::open(const QString& path)
         if (resolved.isEmpty())
             fail(QStringLiteral("PDF 路径无效."));
         const QByteArray bytes = readFile(resolved);
-        auto candidate = std::make_unique<LoadedState>(loadState(bytes));
+        auto candidate = std::make_shared<LoadedState>(loadState(bytes));
         d->state = std::move(candidate);
+        d->documentId = QUuid::createUuid();
         d->path = resolved;
         d->sourceSha256 = sha256(bytes);
         d->modified = false;
@@ -2255,11 +2450,13 @@ bool PdfDocument::createBlank(const QSizeF& size, int count, PaperStyle style)
 {
     try {
         pdf::PDFDocumentBuilder builder;
-        auto draft = std::make_unique<LoadedState>();
+        auto draft = std::make_shared<LoadedState>();
         draft->base = insertPaperPages(builder.build(), 0, size, count, style);
         draft->pages.resize(count);
         draft->pageEditRevision = QUuid::createUuid();
+        draft->pendingStructure = true;
         d->state = std::move(draft);
+        d->documentId = QUuid::createUuid();
         d->path.clear();
         d->sourceSha256.clear();
         d->modified = true;
@@ -2278,12 +2475,40 @@ bool PdfDocument::insertBlankPages(int index, const QSizeF& size, int count, Pap
     try {
         if (isReadOnly())
             fail(readOnlyReason());
-        auto base = insertPaperPages(d->state->base, index, size, count, style);
-        auto pages = d->state->pages;
-        pages.insert(index, count, PageAnnotations());
-        d->state->base = std::move(base);
-        d->state->pages = std::move(pages);
-        d->state->pageEditRevision = QUuid::createUuid();
+        auto changed = stageStructure(*d->state, insertPaperPages(d->state->base, index, size, count, style));
+        changed->pages.insert(index, count, PageAnnotations());
+        d->state = std::move(changed);
+        d->modified = true;
+        d->error.clear();
+        return true;
+    } catch (const pdf::PDFException& exception) {
+        d->error = exception.getMessage();
+    } catch (const std::exception& exception) {
+        d->error = QString::fromUtf8(exception.what());
+    }
+    return false;
+}
+
+bool PdfDocument::deletePage(int index)
+{
+    try {
+        if (isReadOnly())
+            fail(readOnlyReason());
+        if (index < 0 || index >= pageCount())
+            fail(QStringLiteral("页面索引无效。"));
+        if (pageCount() == 1)
+            fail(QStringLiteral("PDF 至少保留一页。"));
+        const auto& original = d->state->base;
+        const auto deleted = original.getCatalog()->getPage(size_t(index))->getPageReference();
+        const auto withoutOutlineTargets = removePdfOutlineDestinations(original, index);
+        const auto base = removePageFromTree(withoutOutlineTargets, index);
+        const auto remaining = reachableObjects(base);
+        if (remaining.count(deleted))
+            fail(QStringLiteral("此页仍有链接、表单或 PDF 结构引用。为保留这些内容，本次未删除。"));
+        auto changed = stageStructure(*d->state, base);
+        changed->pages.removeAt(index);
+        retireStructureObjects(*changed, original, remaining);
+        d->state = std::move(changed);
         d->modified = true;
         d->error.clear();
         return true;
@@ -2336,11 +2561,10 @@ bool PdfDocument::setPaperStyle(int index, PaperStyle style)
             applyPaperLayer(base, updated, layer);
         }
         builder.setObject(page->getPageReference(), Object::createDictionary(std::move(updated)));
-        auto revised = builder.build();
+        auto changed = stageStructure(*d->state, builder.build());
         if (previous)
-            d->state->supersededPaperStreams.insert(previous->stream);
-        d->state->base = std::move(revised);
-        d->state->pageEditRevision = QUuid::createUuid();
+            changed->supersededStructureObjects.insert(previous->stream);
+        d->state = std::move(changed);
         d->modified = true;
         d->error.clear();
         return true;
@@ -2360,6 +2584,79 @@ PaperStyle PdfDocument::paperStyle(int index) const
     const auto* dictionary = pageDictionary(base, base.getCatalog()->getPage(size_t(index)));
     const auto layer = dictionary ? readPaperLayer(base, *dictionary) : std::nullopt;
     return layer ? layer->style : PaperStyle::Blank;
+}
+
+OutlineTree PdfDocument::outline() const
+{
+    return d->state ? readPdfOutline(d->state->base) : OutlineTree();
+}
+
+bool PdfDocument::outlineEditable() const
+{
+    if (isReadOnly()) return false;
+    bool editable = false;
+    readPdfOutline(d->state->base, &editable);
+    return editable;
+}
+
+bool PdfDocument::setOutline(const OutlineTree& tree)
+{
+    try {
+        if (isReadOnly())
+            fail(readOnlyReason());
+        const auto& original = d->state->base;
+        bool editable = false;
+        const auto before = readPdfOutline(original, &editable);
+        if (!editable)
+            fail(QStringLiteral("PDF 目录结构无法安全修改。"));
+        if (tree != before) {
+            auto changed = stageStructure(*d->state, replacePdfOutline(original, tree));
+            retireStructureObjects(*changed, original, reachableObjects(changed->base));
+            d->state = std::move(changed);
+            d->modified = true;
+        }
+        d->error.clear();
+        return true;
+    } catch (const pdf::PDFException& exception) {
+        d->error = exception.getMessage();
+    } catch (const std::exception& exception) {
+        d->error = QString::fromUtf8(exception.what());
+    }
+    return false;
+}
+
+PdfDocument::StructureState PdfDocument::captureStructure() const
+{
+    return isReadOnly() ? StructureState() : std::make_shared<StructureSnapshot>(d->state, d->documentId);
+}
+
+bool PdfDocument::restoreStructure(const StructureState& snapshot)
+{
+    try {
+        if (isReadOnly())
+            fail(readOnlyReason());
+        if (!snapshot || snapshot->documentId != d->documentId)
+            fail(QStringLiteral("页面编辑历史不属于当前 PDF。"));
+        auto changed = std::make_shared<LoadedState>(*snapshot->state);
+        changed->pendingStructure = true;
+        d->state = std::move(changed);
+        d->modified = true;
+        d->error.clear();
+        return true;
+    } catch (const std::exception& exception) {
+        d->error = QString::fromUtf8(exception.what());
+    }
+    return false;
+}
+
+qsizetype PdfDocument::structureSnapshotBytes(const StructureState& snapshot) const
+{
+    return snapshot ? snapshot->estimatedBytes : 0;
+}
+
+QUuid PdfDocument::structureRevision() const
+{
+    return d->state ? d->state->pageEditRevision : QUuid();
 }
 
 QByteArray PdfDocument::fileSha256(const QString& path, QString* error)
@@ -2517,6 +2814,7 @@ bool PdfDocument::save(const QString& requestedPath, const QByteArray& expectedT
         checkTarget();
         if (!destination.commit())
             fail(destination.errorString());
+        candidate.verified->pageEditRevision = d->state->pageEditRevision;
         d->state = std::move(candidate.verified); // Already stripped of owned AP and native catalog data.
         d->path = target;
         d->sourceSha256 = std::move(candidate.hash);
@@ -2629,6 +2927,9 @@ bool PdfDocument::setAnnotations(int index, const PageAnnotations& annotations)
                 shapeBudget.add(shape, ids);
         }
         if (!(d->state->pages[index] == normalized)) {
+            // A structural history record can still hold this exact revision.
+            if (d->state.use_count() != 1)
+                d->state = std::make_shared<LoadedState>(*d->state);
             d->state->pages[index] = std::move(normalized);
             d->modified = true;
         }

@@ -71,6 +71,7 @@ private:
     QCheckBox* m_favoritesPinned = nullptr;
     QComboBox* m_favoritesOrientation = nullptr;
     QComboBox* m_layoutMode = nullptr;
+    QComboBox* m_defaultPaperStyle = nullptr;
     QSpinBox* m_thumbnailSize = nullptr;
     QCheckBox* m_restoreSession = nullptr;
     QCheckBox* m_inputFollowsTool = nullptr;

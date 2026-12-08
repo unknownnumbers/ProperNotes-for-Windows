@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "MainWindow.h"
 #include "AnnotationListPane.h"
+#include "OutlinePane.h"
+#include "ToolIcon.h"
 #include <QAction>
 #include <QActionGroup>
 #include <QCheckBox>
@@ -8,6 +10,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFontComboBox>
+#include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
 #include <QListWidget>
@@ -31,9 +34,27 @@ namespace propernotes {
 void MainWindow::populateSidebarPages()
 {
     const QSignalBlocker blocked(m_pages);
+    m_appendPage.clear();
     m_pages->clear();
     for (int page = 0; page < m_pageCount; ++page)
         m_pages->addItem(new QListWidgetItem(m_sidebarPlaceholder, QStringLiteral("第 %1 页").arg(page + 1)));
+    if (m_pageCount < 1 || m_readOnly) return;
+    auto* item = new QListWidgetItem(m_pages);
+    item->setFlags(Qt::ItemIsEnabled);
+    item->setSizeHint(QSize(0, 54));
+    auto* row = new QWidget(m_pages);
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 4, 0, 4);
+    auto* append = new QToolButton(row);
+    configureReaderIconButton(append);
+    append->setIcon(uiIcon(QStringLiteral("plus"), palette()));
+    append->setToolTip(QStringLiteral("在文档末尾插入空白页"));
+    append->setAccessibleName(append->toolTip());
+    append->setEnabled(canEditStructure());
+    connect(append, &QToolButton::clicked, this, [this] { insertPaperPage(m_pageCount, m_pageCount - 1); });
+    layout->addWidget(append, 0, Qt::AlignCenter);
+    m_pages->setItemWidget(item, row);
+    m_appendPage = append;
 }
 
 void MainWindow::syncStrokeStyleControls(const ToolPreferences& tools, qreal penWidth)
@@ -95,11 +116,11 @@ void MainWindow::buildUi() {
     files->addWidget(new QLabel(QStringLiteral("  ProperNotes  ")));
     m_newPaperAction = new QAction(QStringLiteral("新建空白 PDF…"), this);
     m_newPaperAction->setShortcut(QKeySequence::New);
-    m_insertPaperAction = new QAction(QStringLiteral("在当前页后插入空白页…"), this);
+    m_insertPaperAction = new QAction(QStringLiteral("在当前页后批量插入…"), this);
     m_paperStyleAction = new QAction(QStringLiteral("设置当前页纸张样式…"), this);
     connect(m_newPaperAction, &QAction::triggered, this, &MainWindow::createPaperPdf);
-    connect(m_insertPaperAction, &QAction::triggered, this, [this] { changePaperPages(true); });
-    connect(m_paperStyleAction, &QAction::triggered, this, [this] { changePaperPages(false); });
+    connect(m_insertPaperAction, &QAction::triggered, this, [this] { changePaperPages(true, m_currentPage); });
+    connect(m_paperStyleAction, &QAction::triggered, this, [this] { changePaperPages(false, m_currentPage); });
     m_openAction=files->addAction(QStringLiteral("打开 PDF")); m_openAction->setShortcut(QKeySequence::Open);
     m_saveAction=files->addAction(QStringLiteral("保存")); m_saveAction->setShortcut(QKeySequence::Save);
     m_saveAsAction=files->addAction(QStringLiteral("另存为")); m_saveAsAction->setShortcut(QKeySequence::SaveAs);
@@ -296,10 +317,17 @@ void MainWindow::buildUi() {
     m_navigationTabs = new QTabWidget;
     m_pages = new QListWidget;
     m_pages->setIconSize(QSize(120, 170));
-    m_pages->setUniformItemSizes(true);
+    m_pages->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_outlinePane = new OutlinePane;
     m_annotationList = new AnnotationListPane;
+    m_navigationTabs->addTab(m_outlinePane, QStringLiteral("目录"));
     m_navigationTabs->addTab(m_pages, QStringLiteral("页面"));
     m_navigationTabs->addTab(m_annotationList, QStringLiteral("批注"));
+    m_navigationTabs->setCurrentIndex(PagesTab);
+    connect(m_outlinePane, &OutlinePane::addRequested, this, &MainWindow::addOutlineEntry);
+    connect(m_outlinePane, &OutlinePane::pageActivated, this, &MainWindow::goToPage);
+    connect(m_outlinePane, &OutlinePane::outlineEdited, this, &MainWindow::editOutline);
+    connect(m_pages, &QListWidget::customContextMenuRequested, this, &MainWindow::showPageActions);
     nav->addWidget(m_navigationTabs);
     m_splitter->addWidget(m_navigation);
     QPixmap emptyPreview(m_pages->iconSize());
@@ -331,7 +359,7 @@ void MainWindow::buildUi() {
         chooseTool(InkCanvas::Tool::Select);
         m_view->locateAnnotation(page, id);
     });
-    connect(m_pages,&QListWidget::currentRowChanged,this,[this](int p){if(!m_updatingUi)goToPage(p);});
+    connect(m_pages,&QListWidget::currentRowChanged,this,[this](int p){if(!m_updatingUi && p>=0 && p<m_pageCount)goToPage(p);});
     connect(m_view,&DocumentView::renderRequested,this,[this](int p,qreal s,quint64 id){requestPageRender(p,s,id,0);});connect(m_view,&DocumentView::renderCancelled,this,[this](quint64 id){cancelPageRender(id,0);});
     connect(m_view,&DocumentView::annotationsCommitted,this,&MainWindow::commitAnnotations);connect(m_view,&DocumentView::normalToolCompleted,this,&MainWindow::toolCompleted);
     connect(m_view,&DocumentView::currentPageChanged,this,[this](int p){m_currentPage=p;m_targetPage=p;m_annotationList->setCurrentPage(p);updateUi();m_sidebarPreviewTimer->start();});

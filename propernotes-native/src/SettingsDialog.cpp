@@ -159,6 +159,11 @@ SettingsDialog::SettingsDialog(const AppPreferenceValues& value, const QString& 
     m_layoutMode->addItem(QStringLiteral("双页连续"), QStringLiteral("facing-continuous"));
     m_layoutMode->setCurrentIndex(m_layoutMode->findData(value.tools.layout));
     readingForm->addRow(QStringLiteral("默认页面布局"), m_layoutMode);
+    m_defaultPaperStyle = new QComboBox;
+    for (const auto& choice : PaperStyleChoices)
+        m_defaultPaperStyle->addItem(QString::fromUtf8(choice.label), int(choice.style));
+    m_defaultPaperStyle->setCurrentIndex(m_defaultPaperStyle->findData(int(value.defaultPaperStyle)));
+    readingForm->addRow(QStringLiteral("插入空白页的默认纸张"), m_defaultPaperStyle);
     m_thumbnailSize = new QSpinBox;
     m_thumbnailSize->setRange(80, 280);
     m_thumbnailSize->setSuffix(QStringLiteral(" 像素"));
@@ -466,6 +471,7 @@ AppPreferenceValues SettingsDialog::values() const
     result.favoritesBar.pinned = m_favoritesPinned->isChecked();
     result.favoritesBar.orientation = m_favoritesOrientation->currentData().toString();
     result.tools.layout = m_layoutMode->currentData().toString();
+    result.defaultPaperStyle = PaperStyle(m_defaultPaperStyle->currentData().toInt());
     result.tools.thumbnailSize = m_thumbnailSize->value();
     result.tools.inputFollowsTool = m_inputFollowsTool->isChecked();
     result.tools.pressureEnabled = m_pressureEnabled->isChecked();

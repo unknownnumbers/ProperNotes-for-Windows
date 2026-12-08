@@ -20,7 +20,7 @@ namespace propernotes {
 namespace {
 constexpr qint64 MaximumSettingsBytes = 256 * 1024;
 constexpr int MaximumRoots = 32;
-constexpr int SettingsSchemaVersion = 14;
+constexpr int SettingsSchemaVersion = 15;
 
 bool fail(QString* error, const QString& message)
 {
@@ -106,6 +106,8 @@ bool AppPreferences::validate(const AppPreferenceValues& value, QString* error)
         return fail(error, QStringLiteral("工具收藏栏位置或布局无效，原设置保留。"));
     if (!validToolPreferences(value.tools))
         return fail(error, QStringLiteral("工具或阅读偏好无效，未覆盖设置。"));
+    if (int(value.defaultPaperStyle) < int(PaperStyle::Blank) || int(value.defaultPaperStyle) > int(PaperStyle::Vertical))
+        return fail(error, QStringLiteral("插页默认纸张样式无效，未覆盖设置。"));
     if (!QStringList{QStringLiteral("system"), QStringLiteral("light"), QStringLiteral("dark")}.contains(value.theme))
         return fail(error, QStringLiteral("界面主题无效。"));
     for (const int delay : {value.controlsHideDelayMs, value.viewHistoryHideDelayMs,
@@ -182,6 +184,7 @@ bool AppPreferences::load()
     if (schemaVersion >= 8) rootKeys.append(QStringLiteral("editTextMarkups"));
     if (schemaVersion >= 14) rootKeys.append(QStringLiteral("controlsHideDelay"));
     else if (schemaVersion >= 10) rootKeys.append(QStringLiteral("controlsHideDelaySeconds"));
+    if (schemaVersion >= 15) rootKeys.append(QStringLiteral("defaultPaperStyle"));
     if (!exactKeys(root, rootKeys))
         return fail(&m_error, QStringLiteral("设置文件含未知字段；未覆盖原文件。"));
     const QJsonObject backup = root.value(QStringLiteral("backup")).toObject();
@@ -193,6 +196,12 @@ bool AppPreferences::load()
         !backup.value(QStringLiteral("directory")).isString() || !backup.value(QStringLiteral("knownDirectories")).isArray())
         return fail(&m_error, QStringLiteral("设置字段类型或范围无效；未覆盖原文件。"));
     AppPreferenceValues candidate;
+    if (schemaVersion >= 15) {
+        const auto style = root.value(QStringLiteral("defaultPaperStyle"));
+        if (!integer(style, int(PaperStyle::Blank), int(PaperStyle::Vertical)))
+            return fail(&m_error, QStringLiteral("插页默认纸张样式无效，原设置文件保留。"));
+        candidate.defaultPaperStyle = PaperStyle(style.toInt());
+    }
     if (schemaVersion >= 14) {
         const auto value = root.value(QStringLiteral("controlsHideDelay"));
         const auto delay = value.toObject();
@@ -307,6 +316,7 @@ bool AppPreferences::save(const AppPreferenceValues& requested)
                            {QStringLiteral("penColor"), candidate.penColor.name(QColor::HexRgb)}, {QStringLiteral("penWidthPt"), candidate.penWidthPt},
                            {QStringLiteral("backup"), backup}, {QStringLiteral("tools"), toolPreferencesJson(candidate.tools)},
                            {QStringLiteral("editTextMarkups"), candidate.editTextMarkups},
+                           {QStringLiteral("defaultPaperStyle"), int(candidate.defaultPaperStyle)},
                            {QStringLiteral("controlsHideDelay"), controlsHideDelay},
                            {QStringLiteral("favorites"),favoriteToolsJson(candidate.favorites)},
                            {QStringLiteral("favoritesBar"),favoritesBarJson(candidate.favoritesBar)}};
