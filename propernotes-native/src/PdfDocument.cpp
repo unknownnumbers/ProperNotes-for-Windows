@@ -2683,7 +2683,7 @@ QByteArray PdfDocument::recoveryFingerprint() const
     identity += isReadOnly() ? QByteArray("\0readonly", 9) : QByteArray("\0editable", 9);
     if (!isReadOnly()) {
         identity += editData(d->state->pages);
-        if (!d->state->pageEditRevision.isNull())
+        if (d->state->pendingStructure || !d->state->pageEditRevision.isNull())
             identity += d->state->pageEditRevision.toRfc4122();
     }
     return sha256(identity);

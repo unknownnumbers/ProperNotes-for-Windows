@@ -324,10 +324,23 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
                         result.outline = document->outline();
                         result.outlineEditable = document->outlineEditable();
                         if (changesPages) {
+                            // Retain the GUI values as well as the worker's PDF
+                            // snapshots, which normalize colors for storage.
+                            if (!redo) {
+                                edit.beforeAnnotations = annotations;
+                                if (edit.pageDelta == 0) edit.afterAnnotations = annotations;
+                                else {
+                                    for (int page = 0; page < document->pageCount(); ++page) {
+                                        const int from = page < edit.index ? page : page - edit.pageDelta;
+                                        const bool blank = edit.pageDelta > 0 && page >= edit.index && from < edit.index;
+                                        edit.afterAnnotations.insert(page, blank ? PageAnnotations{} : annotations.value(from));
+                                    }
+                                }
+                            }
+                            result.annotations = redo && !*redo ? edit.beforeAnnotations : edit.afterAnnotations;
                             for (int page = 0; page < document->pageCount(); ++page) {
                                 result.geometry.append({document->pageRect(page), document->pageSize(page), document->pageToDisplayTransform(page)});
                                 result.paperStyles.append(document->paperStyle(page));
-                                result.annotations.insert(page, document->annotations(page));
                             }
                         }
                     }

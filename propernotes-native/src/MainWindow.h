@@ -99,6 +99,8 @@ private:
         PdfDocument::StructureState after;
         int index = -1;
         int pageDelta = 0;
+        QMap<int, PageAnnotations> beforeAnnotations;
+        QMap<int, PageAnnotations> afterAnnotations;
     };
     void performStructureEdit(StructureEdit edit, const QString& reason,
                               std::function<bool(PdfDocument&)> operation, std::optional<bool> redo = {});
