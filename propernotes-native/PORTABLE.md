@@ -4,13 +4,22 @@ Original explanatory text: CC BY-SA 4.0. See COPYRIGHT.md.
 
 ## English (en)
 
-### 0.3.20 corner controls
+### Blank PDFs and paper styles
 
-Open Settings → Appearance and interface to adjust the hide delay from 0.5
+Choose File → New Blank PDF (Ctrl+N), select the size, orientation, number of
+pages and style, and save it under a new file name. Page → Insert Blank Pages
+adds pages after the current page. Choose Page → Set Paper Style to change the
+current page. The six choices are blank, ruled, ruled with a red margin,
+vertical lines, graph grid and dots. Choose Blank to clear a paper style added
+by ProperNotes. Save the PDF to retain page changes and annotations.
+
+### Corner controls
+
+Open Settings → Appearance and interface to adjust the hide delay from 0
 to 30 seconds in 0.1 second increments. Clear the uniform delay option to set
 individual delays for upper-left view history, lower-left undo and redo, and
-lower-right zoom and view controls. Earlier settings migrate their existing
-delay to the common field and each group.
+lower-right zoom and view controls. At 0 seconds the controls hide when idle
+and can still be opened from the arrow. The default is 0.5 seconds.
 
 ### 0.3.18 editing selected annotations
 
@@ -295,9 +304,13 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 ## Traditional Chinese (zh-TC)
 
-### 0.3.20 角落控件
+### 空白 PDF 與紙張樣式
 
-在設定的「外觀與介面」可用 0.1 秒為單位調整 0.5–30 秒的空閒隱藏時間。取消勾選「統一隱藏時間」後，可分別設定左上視角歷史、左下復原／重做和右下縮放／視圖。既有秒數轉存至共用時間和三組獨立時間。
+從「文件 → 新建空白 PDF」（Ctrl+N）選擇大小、方向、頁數和樣式，存為新檔。「頁面」選單可以在目前頁後插入空白頁或更改目前頁的紙張樣式。提供空白、橫線、橫線＋紅色頁邊線、直線、方格和點陣。選擇空白可移除 ProperNotes 加上的紙張樣式。儲存 PDF 即可保留頁面變化與批注。
+
+### 角落控件
+
+在設定的「外觀與介面」可用 0.1 秒為單位調整 0–30 秒的空閒隱藏時間。取消勾選「統一隱藏時間」後，可分別設定左上視角歷史、左下復原／重做和右下縮放／視圖。設為 0 秒時空閒即隱藏，仍可從箭頭開啟控件。預設為 0.5 秒。
 
 ### 0.3.18 選取批注後編輯
 
@@ -405,9 +418,13 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 
 ## Simplified Chinese (zh-SC)
 
-### 0.3.20 角落控件
+### 空白 PDF 与纸张样式
 
-在设置的「外观与界面」可用 0.1 秒为单位调整 0.5–30 秒的空闲隐藏时间。取消勾选「统一隐藏时间」后，可分别设置左上视角历史、左下撤销／重做和右下缩放／视图。已有秒数会转换到统一时间和三组独立时间。
+从「文件 → 新建空白 PDF」（Ctrl+N）选择大小、方向、页数和样式，再保存为新文件。「页面」菜单可在当前页后插入空白页或修改当前页的纸张样式。可选空白、横线、横线＋红色页边线、竖线、方格和点阵。选空白可移除 ProperNotes 加上的纸张样式。保存 PDF 即可保留页面变化和批注。
+
+### 角落控件
+
+在设置的「外观与界面」可用 0.1 秒为单位调整 0–30 秒的空闲隐藏时间。取消勾选「统一隐藏时间」后，可分别设置左上视角历史、左下撤销／重做和右下缩放／视图。设为 0 秒时空闲即隐藏，仍可从箭头打开控件。默认为 0.5 秒。
 
 ### 0.3.18 选中批注后编辑
 

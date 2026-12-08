@@ -14,6 +14,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 
 class QAction;
 class QCloseEvent;
@@ -47,6 +48,7 @@ class FavoritesBar;
 class AnnotationListPane;
 class ReadingControls;
 struct FavoriteTool;
+enum class PaperStyle;
 
 class MainWindow final : public QMainWindow
 {
@@ -79,7 +81,12 @@ private:
     void updateUi();
     void showError(const QString& message);
     void chooseOpenFile();
-    void beginOpen(const QString& path);
+    struct PaperPageOptions { QSizeF size; int count; PaperStyle style; };
+    bool paperActionsReady() const;
+    std::optional<PaperPageOptions> choosePaperOptions(bool inserting, bool editingStyle);
+    void createPaperPdf();
+    void changePaperPages(bool insert);
+    void beginOpen(const QString& path, std::optional<PaperPageOptions> creation = {});
     void resolveUnsaved(const std::function<void()>& continuation);
     void saveFile(bool saveAs, std::function<void()> afterSuccess = {});
     void performSave(const QString& path, const QByteArray& expectedTargetSha256,
@@ -169,6 +176,9 @@ private:
     QSplitter* m_splitter = nullptr;
     QWidget* m_navigation = nullptr;
     QAction* m_openAction = nullptr;
+    QAction* m_newPaperAction = nullptr;
+    QAction* m_insertPaperAction = nullptr;
+    QAction* m_paperStyleAction = nullptr;
     QAction* m_saveAction = nullptr;
     QAction* m_saveAsAction = nullptr;
     QAction* m_undoAction = nullptr;
@@ -237,6 +247,7 @@ private:
     QMap<int, PageAnnotations> m_pageAnnotations;
     QMap<int, PageAnnotations> m_savedAnnotations;
     QVector<PageGeometry> m_geometry;
+    QVector<PaperStyle> m_paperStyles;
     struct EditRecord { int page; PageAnnotations before; PageAnnotations after; QString reason; QUuid focus; qsizetype bytes; };
     QVector<EditRecord> m_editUndo;
     QVector<EditRecord> m_editRedo;
@@ -258,6 +269,7 @@ private:
         QMap<int, PageAnnotations> annotations;
         QMap<int, PageAnnotations> savedAnnotations;
         QVector<PageGeometry> geometry;
+        QVector<PaperStyle> paperStyles;
         QVector<EditRecord> undo, redo;
         qsizetype historyBytes = 0;
         QVector<DocumentView::ViewState> viewHistory;
@@ -266,6 +278,7 @@ private:
         quint64 contentRevision = 0, backedUpRevision = 0;
         qint64 nextBackupMs = 0;
         bool dirty = false, readOnly = false, loaded = false;
+        bool paperDirty = false;
         bool hadUnsavedChanges = false;
     };
     QVector<std::shared_ptr<TabState>> m_tabs;
@@ -321,6 +334,7 @@ private:
     int m_currentPage = -1;
     int m_targetPage = -1;
     bool m_dirty = false;
+    bool m_paperDirty = false;
     bool m_readOnly = false;
     bool m_fileBusy = false;
     bool m_rendering = false;

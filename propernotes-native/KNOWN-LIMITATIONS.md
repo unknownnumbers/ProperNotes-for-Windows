@@ -6,6 +6,19 @@ Traditional Chinese (zh-TC): 此版是聚焦 Qt/PDF4QT 手寫閉環的原型, �
 
 Simplified Chinese (zh-SC): 此版是聚焦 Qt/PDF4QT 手写闭环的原型, 使用新的单 PDF 编辑格式, 尚未移植前版全部功能. 设备手感、防误触、文件兼容及异常恢复仍须验收, 编译成功不代表已经完成验收.
 
+## Paper pages
+
+Paper styles are drawn below the original page contents. Opaque fills and
+scanned page images can cover them. The Blank option clears the style created
+by ProperNotes. Inserting blank pages is limited to PDFs whose page references
+and navigation can be preserved by this build. Structural page changes use
+the document save and recovery flow. Annotation undo and redo remain scoped
+to annotations.
+
+紙張樣式畫在原頁面內容下方。不透明填色和掃描影像可能遮住樣式。選擇空白可移除 ProperNotes 加上的樣式。插頁適用於本版能保留頁面引用和導覽的 PDF。頁面修改沿用 PDF 儲存與備份流程，批注復原與重做仍作用於批注。
+
+纸张样式画在原页面内容下方。不透明填色和扫描图可能盖住样式。选择空白可移除 ProperNotes 加上的样式。插页适用于本版能保留页面引用和导航的 PDF。页面修改沿用 PDF 保存与备份流程，批注撤销和重做仍作用于批注。
+
 ## 0.3.18 annotation editing and format compatibility
 
 PDFs containing a locked annotation or rotated text box use native editing

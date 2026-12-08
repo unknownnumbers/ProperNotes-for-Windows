@@ -10,7 +10,8 @@
 
 namespace propernotes {
 
-inline constexpr int MinControlsHideDelayMs = 500;
+inline constexpr int MinControlsHideDelayMs = 0;
+inline constexpr int DefaultControlsHideDelayMs = 500;
 inline constexpr int MaxControlsHideDelayMs = 30'000;
 inline constexpr int ControlsHideDelayStepMs = 100;
 
@@ -19,10 +20,10 @@ struct AppPreferenceValues {
     bool sidebarVisible = true;
     int sidebarWidth = 160;
     bool uniformControlsHideDelay = true;
-    int controlsHideDelayMs = MinControlsHideDelayMs;
-    int viewHistoryHideDelayMs = MinControlsHideDelayMs;
-    int editHistoryHideDelayMs = MinControlsHideDelayMs;
-    int zoomControlsHideDelayMs = MinControlsHideDelayMs;
+    int controlsHideDelayMs = DefaultControlsHideDelayMs;
+    int viewHistoryHideDelayMs = DefaultControlsHideDelayMs;
+    int editHistoryHideDelayMs = DefaultControlsHideDelayMs;
+    int zoomControlsHideDelayMs = DefaultControlsHideDelayMs;
     QColor penColor = QColor(QStringLiteral("#202833"));
     qreal penWidthPt = 2.5;
     ToolPreferences tools;

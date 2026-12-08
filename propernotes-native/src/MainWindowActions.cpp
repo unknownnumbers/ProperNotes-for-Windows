@@ -158,7 +158,7 @@ void MainWindow::commitAnnotations(int page, const PageAnnotations& before, cons
         m_historyBytes -= m_editUndo.front().bytes;
         m_editUndo.removeFirst();
     }
-    m_dirty = m_pageAnnotations != m_savedAnnotations;
+    m_dirty = m_paperDirty || m_pageAnnotations != m_savedAnnotations;
     ++m_contentRevision;
     m_sidebarReady.remove(page);
     if (auto* item = m_pages->item(page)) item->setIcon(m_sidebarPlaceholder);
@@ -182,7 +182,7 @@ void MainWindow::editHistory(bool redo)
     destination.append(record);
     m_view->updatePageAnnotations(record.page, value);
     ++m_contentRevision;
-    m_dirty = m_pageAnnotations != m_savedAnnotations;
+    m_dirty = m_paperDirty || m_pageAnnotations != m_savedAnnotations;
     m_sidebarReady.remove(record.page);
     if (auto* item = m_pages->item(record.page)) item->setIcon(m_sidebarPlaceholder);
     m_sidebarPreviewTimer->start();

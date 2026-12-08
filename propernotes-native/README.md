@@ -8,6 +8,11 @@ Developed through human and AI collaboration. Some AI-assisted material has not 
 
 ## English (en)
 
+0.3.21 adds blank PDF creation, insertion of blank pages after the current
+page, and six paper styles. Paper lines are PDF page content and save alongside
+editable annotations. Corner controls support a 0-second delay, with 0.5 seconds
+still the default. See the [portable guide](PORTABLE.md) for the controls.
+
 0.3.20 places view history at the upper left, undo and redo at the lower left,
 and zoom and view controls at the lower right. The three groups can share a
 hide delay or use their own values. The default for new settings is 0.5 seconds.
@@ -230,6 +235,8 @@ Original code is GPL-3.0-only; original explanatory documentation is CC BY-SA 4.
 
 ## Traditional Chinese (zh-TC)
 
+0.3.21 支援新建空白 PDF、在目前頁後插入空白頁、套用紙張樣式，以及將角落控件的隱藏時間設為 0 秒。
+
 0.3.20 將視角返回／前進放在左上角、復原／重做放在左下角，縮放及視圖控件放在右下角。新設定預設統一空閒 0.5 秒隱藏，取消勾選「統一隱藏時間」後可分組設定。
 
 0.3.19 修正「展開頁面」的像素捲動，最後一列頁碼下方留出空間，並依實際排列載入縮圖。選區操作列加入背景和「刪除」。僅選取鎖定批注時顯示可用的複製及解鎖操作。收藏工具列的右鍵選單提供垂直、水平及四邊停靠。上、下停靠採水平排列，左、右停靠採垂直排列。解除固定後，拖動時會預覽目標邊。
@@ -312,6 +319,8 @@ Unicode 原文仍可編輯; 不打包字型, 缺字型時編輯覆蓋層可能�
 完整便攜包以 `Start-ProperNotes.cmd` 啟動, 不需要 WebView2、Node.js 或本機 Qt SDK. 依賴下載及構建只在 GitHub 託管流程執行, 普通啟動不構建或安裝. 實際編譯及驗收範圍見包內紀錄; 構建流程不啟動應用或測試. 原創程式 GPL-3.0-only, 原創說明 CC BY-SA 4.0, 第三方保留原條款.
 
 ## Simplified Chinese (zh-SC)
+
+0.3.21 支持新建空白 PDF、在当前页后插入空白页、应用纸张样式，以及将角落控件的隐藏时间设为 0 秒。
 
 0.3.20 将视角返回／前进放在左上角、撤销／重做放在左下角，缩放和视图控件放在右下角。新配置默认统一空闲 0.5 秒隐藏，取消勾选「统一隐藏时间」后可分组设置。
 

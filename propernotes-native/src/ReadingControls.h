@@ -37,7 +37,7 @@ protected:
 private:
     enum Group { ViewHistory, EditHistory, Zoom, GroupCount };
     void place();
-    void reveal(int group);
+    void reveal(int group, bool automatic = false);
     void schedule(int group);
     bool held(int group) const;
     int groupOf(QWidget* widget) const;
@@ -50,7 +50,8 @@ private:
     QTimer m_timers[GroupCount];
     QTimer m_placeTimer;
     QSet<int> m_contactHeld;
-    int m_delayMs[GroupCount]{500, 500, 500};
+    int m_delayMs[GroupCount]{};
+    int m_touchOpenedGroup = -1;
     bool m_placing = false;
 };
 }

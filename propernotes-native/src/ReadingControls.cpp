@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ReadingControls.h"
+#include "AppPreferences.h"
 #include "ToolIcon.h"
 #include <QAction>
 #include <QApplication>
@@ -9,7 +10,9 @@
 #include <QMenu>
 #include <QScopedValueRollback>
 #include <QToolButton>
+#include <QTouchEvent>
 #include <algorithm>
+#include <utility>
 
 namespace propernotes {
 ReadingControls::ReadingControls(QWidget* viewport, const QList<QAction*>& history,
@@ -20,6 +23,7 @@ ReadingControls::ReadingControls(QWidget* viewport, const QList<QAction*>& histo
     const QString labels[GroupCount]{QStringLiteral("视角返回与前进"), QStringLiteral("撤销与重做"),
         QStringLiteral("缩放与视图")};
     for (int group = 0; group < GroupCount; ++group) {
+        m_delayMs[group] = DefaultControlsHideDelayMs;
         m_panels[group] = new QFrame(viewport);
         m_panels[group]->setObjectName(QStringLiteral("readingHud"));
         m_panels[group]->setAutoFillBackground(true);
@@ -41,7 +45,12 @@ ReadingControls::ReadingControls(QWidget* viewport, const QList<QAction*>& histo
         m_timers[group].setSingleShot(true);
         m_timers[group].setTimerType(Qt::PreciseTimer);
         connect(&m_timers[group], &QTimer::timeout, this, [this, group] {
-            if (held(group)) { schedule(group); return; }
+            if (held(group)) {
+                // A zero timer checks once after the current event. The next
+                // leave, focus change or release schedules another check.
+                if (m_delayMs[group] != 0) schedule(group);
+                return;
+            }
             m_panels[group]->hide(); m_reveal[group]->show();
         });
         m_panels[group]->hide();
@@ -83,9 +92,11 @@ void ReadingControls::setHideDelaysMs(int viewHistoryMs, int editHistoryMs, int 
     if (!m_viewport) return;
     const int delays[GroupCount]{viewHistoryMs, editHistoryMs, zoomMs};
     for (int group = 0; group < GroupCount; ++group) {
-        const int delay = std::clamp(delays[group], 500, 30000);
+        const int delay = std::clamp(delays[group], MinControlsHideDelayMs, MaxControlsHideDelayMs);
         if (delay == m_delayMs[group]) continue;
         m_delayMs[group] = delay;
+        m_reveal[group]->setAttribute(Qt::WA_AcceptTouchEvents, delay == 0);
+        if (m_touchOpenedGroup == group && delay != 0) m_touchOpenedGroup = -1;
         if (m_panels[group]->isVisible()) schedule(group);
     }
 }
@@ -104,9 +115,9 @@ void ReadingControls::setZoom(qreal zoom)
     // decides where it may fit. Hidden QWidget move events can be deferred.
     place();
 }
-void ReadingControls::revealHistory() { reveal(ViewHistory); }
-void ReadingControls::revealEdits() { reveal(EditHistory); }
-void ReadingControls::revealZoom() { reveal(Zoom); }
+void ReadingControls::revealHistory() { reveal(ViewHistory, true); }
+void ReadingControls::revealEdits() { reveal(EditHistory, true); }
+void ReadingControls::revealZoom() { reveal(Zoom, true); }
 void ReadingControls::refreshAppearance()
 {
     if(!m_viewport)return;
@@ -167,9 +178,9 @@ void ReadingControls::place()
         }
     }
 }
-void ReadingControls::reveal(int group)
+void ReadingControls::reveal(int group, bool automatic)
 {
-    if (!m_viewport) return;
+    if (!m_viewport || (automatic && m_delayMs[group] == 0)) return;
     m_reveal[group]->hide(); m_panels[group]->show(); place(); schedule(group);
 }
 void ReadingControls::schedule(int group)
@@ -180,7 +191,7 @@ bool ReadingControls::held(int group) const
 {
     const auto* focus = QApplication::focusWidget();
     return m_panels[group]->underMouse() || (focus && (focus == m_panels[group] || m_panels[group]->isAncestorOf(focus)))
-        || m_contactHeld.contains(group) || (group == Zoom && m_viewMenu->isVisible());
+        || m_contactHeld.contains(group) || m_touchOpenedGroup == group || (group == Zoom && m_viewMenu->isVisible());
 }
 int ReadingControls::groupOf(QWidget* widget) const
 {
@@ -193,6 +204,11 @@ bool ReadingControls::eventFilter(QObject* watched, QEvent* event)
 {
     if (!m_viewport) return false;
     const auto type = event->type();
+    if (m_touchOpenedGroup >= 0 && (type == QEvent::MouseButtonPress || type == QEvent::TabletPress ||
+        type == QEvent::TouchBegin || type == QEvent::KeyPress || type == QEvent::WindowDeactivate)) {
+        const int opened = std::exchange(m_touchOpenedGroup, -1);
+        schedule(opened);
+    }
     // A grab may finish outside the panel or be synthesized as mouse input.
     // Restart only the timers for controls that actually held a contact.
     if (type == QEvent::TouchEnd || type == QEvent::TouchCancel || type == QEvent::MouseButtonRelease
@@ -210,6 +226,22 @@ bool ReadingControls::eventFilter(QObject* watched, QEvent* event)
          type==QEvent::PaletteChange||type==QEvent::LayoutRequest))
         m_placeTimer.start();
     if (group >= 0) {
+        if (m_delayMs[group] == 0 && widget == m_reveal[group]) {
+            // A touch-opened panel stays available for the next contact, since
+            // the first tap provides no persistent mouse hover.
+            if (type == QEvent::TouchEnd) {
+                const auto* touch = static_cast<QTouchEvent*>(event);
+                if (!touch->points().isEmpty() && widget->rect().contains(touch->points().first().position().toPoint())) {
+                    m_touchOpenedGroup = group;
+                    reveal(group);
+                }
+            }
+            if (type == QEvent::TouchBegin || type == QEvent::TouchUpdate ||
+                type == QEvent::TouchEnd || type == QEvent::TouchCancel) {
+                event->accept();
+                return true;
+            }
+        }
         switch (type) {
         case QEvent::Enter: case QEvent::Wheel:
             reveal(group); break;

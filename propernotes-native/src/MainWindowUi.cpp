@@ -93,6 +93,13 @@ void MainWindow::syncStrokeStyleControls(const ToolPreferences& tools, qreal pen
 void MainWindow::buildUi() {
     auto* files=addToolBar(QStringLiteral("文件")); files->setMovable(false);
     files->addWidget(new QLabel(QStringLiteral("  ProperNotes  ")));
+    m_newPaperAction = new QAction(QStringLiteral("新建空白 PDF…"), this);
+    m_newPaperAction->setShortcut(QKeySequence::New);
+    m_insertPaperAction = new QAction(QStringLiteral("在当前页后插入空白页…"), this);
+    m_paperStyleAction = new QAction(QStringLiteral("设置当前页纸张样式…"), this);
+    connect(m_newPaperAction, &QAction::triggered, this, &MainWindow::createPaperPdf);
+    connect(m_insertPaperAction, &QAction::triggered, this, [this] { changePaperPages(true); });
+    connect(m_paperStyleAction, &QAction::triggered, this, [this] { changePaperPages(false); });
     m_openAction=files->addAction(QStringLiteral("打开 PDF")); m_openAction->setShortcut(QKeySequence::Open);
     m_saveAction=files->addAction(QStringLiteral("保存")); m_saveAction->setShortcut(QKeySequence::Save);
     m_saveAsAction=files->addAction(QStringLiteral("另存为")); m_saveAsAction->setShortcut(QKeySequence::SaveAs);

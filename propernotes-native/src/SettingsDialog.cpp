@@ -140,7 +140,7 @@ SettingsDialog::SettingsDialog(const AppPreferenceValues& value, const QString& 
     };
     connect(m_uniformHideDelay, &QCheckBox::toggled, this, updateHideDelayRows);
     updateHideDelayRows(value.uniformControlsHideDelay);
-    auto* hideHelp = new QLabel(QStringLiteral("悬停、焦点、触摸或菜单展开期间保持显示，轻点相应角落可再次唤出。"));
+    auto* hideHelp = new QLabel(QStringLiteral("0 秒会在空闲时立即隐藏。悬停、焦点、触摸或菜单展开期间保持显示，轻点相应角落可再次唤出。"));
     hideHelp->setWordWrap(true);
     form->addRow(hideHelp);
     appearance->setEnabled(preferencesWritable);

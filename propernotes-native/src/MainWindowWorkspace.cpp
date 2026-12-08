@@ -71,6 +71,7 @@ void MainWindow::buildWorkspaceUi() {
         m_tabs.move(from,to); m_activeTab=int(m_tabs.indexOf(active));scheduleWorkspaceSave();
     });
     auto* file=menuBar()->addMenu(QStringLiteral("文件"));
+    file->addAction(m_newPaperAction);
     file->addAction(m_openAction); m_recentMenu=file->addMenu(QStringLiteral("最近文件"));
     m_recentAction=m_recentMenu->menuAction(); connect(m_recentMenu,&QMenu::aboutToShow,this,&MainWindow::refreshRecentMenu);
     file->addSeparator();file->addAction(m_saveAction);file->addAction(m_saveAsAction);
@@ -96,6 +97,9 @@ void MainWindow::buildWorkspaceUi() {
     m_favoritesBar=new FavoritesBar(m_view->viewport());
     auto* view=menuBar()->addMenu(QStringLiteral("视图"));
     view->addAction(m_favoritesBar->visibilityAction());view->addAction(m_sidebarAction);view->addAction(m_overviewAction);
+    auto* pageMenu = menuBar()->addMenu(QStringLiteral("页面"));
+    pageMenu->addAction(m_insertPaperAction);
+    pageMenu->addAction(m_paperStyleAction);
     connect(m_favoritesBar,&FavoritesBar::activated,this,&MainWindow::applyFavorite);
     connect(m_favoritesBar,&FavoritesBar::fixedToolRequested,this,[this](InkCanvas::Tool tool){chooseTool(tool);});
     connect(m_favoritesBar,&FavoritesBar::selectionOptionsRequested,this,[this]{
@@ -126,6 +130,7 @@ void MainWindow::stashActiveTab() {
     auto& tab=*m_tabs[m_activeTab];
     tab.path=m_path;tab.readOnly=m_readOnly;tab.readOnlyReason=m_readOnlyReason;tab.backupWarning=m_backupWarning;
     tab.annotations=m_pageAnnotations;tab.savedAnnotations=m_savedAnnotations;tab.geometry=m_geometry;
+    tab.paperStyles=m_paperStyles;tab.paperDirty=m_paperDirty;
     tab.undo=m_editUndo;tab.redo=m_editRedo;tab.historyBytes=m_historyBytes;
     tab.viewHistory=m_viewHistory;tab.viewHistoryIndex=m_viewHistoryIndex;tab.viewState=m_view->captureViewState();
     tab.dirty=m_dirty;tab.contentRevision=m_contentRevision;tab.backedUpRevision=m_backedUpRevision;
@@ -142,6 +147,7 @@ void MainWindow::clearActiveDocument() {
     m_restoringView=true;m_view->clearDocument();m_restoringView=false;
     m_path.clear();m_readOnlyReason.clear();m_backupWarning.clear();m_geometry.clear();
     m_pageAnnotations.clear();m_savedAnnotations.clear();m_editUndo.clear();m_editRedo.clear();m_historyBytes=0;
+    m_paperStyles.clear();m_paperDirty=false;
     m_viewHistory.clear();m_viewHistoryIndex=-1;m_lastViewReason.clear();
     m_pageCount=0;m_currentPage=-1;m_targetPage=-1;m_dirty=false;m_readOnly=false;
     m_contentRevision=0;m_backedUpRevision=0;m_sidebarReady.clear();m_sidebarIcons.clear();
@@ -159,6 +165,7 @@ void MainWindow::activateTab(int index,bool load) {
     m_path=tab->path;m_readOnlyReason=tab->readOnlyReason;
     if(tab->loaded) {
         m_pageAnnotations=tab->annotations;m_savedAnnotations=tab->savedAnnotations;m_geometry=tab->geometry;
+        m_paperStyles=tab->paperStyles;m_paperDirty=tab->paperDirty;
         m_editUndo=tab->undo;m_editRedo=tab->redo;m_historyBytes=tab->historyBytes;
         m_viewHistory=tab->viewHistory;m_viewHistoryIndex=tab->viewHistoryIndex;
         m_dirty=tab->dirty;m_readOnly=tab->readOnly;m_backupWarning=tab->backupWarning;

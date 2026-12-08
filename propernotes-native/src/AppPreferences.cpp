@@ -111,7 +111,7 @@ bool AppPreferences::validate(const AppPreferenceValues& value, QString* error)
     for (const int delay : {value.controlsHideDelayMs, value.viewHistoryHideDelayMs,
                             value.editHistoryHideDelayMs, value.zoomControlsHideDelayMs}) {
         if (delay < MinControlsHideDelayMs || delay > MaxControlsHideDelayMs || delay % ControlsHideDelayStepMs != 0)
-            return fail(error, QStringLiteral("角落控件隐藏时间须为 0.5–30 秒，精确到 0.1 秒。"));
+            return fail(error, QStringLiteral("角落控件隐藏时间须为 0–30 秒，精确到 0.1 秒。"));
     }
     if (value.sidebarWidth < 112 || value.sidebarWidth > 400 || !value.penColor.isValid() || value.penColor.alpha() != 255 ||
         !std::isfinite(value.penWidthPt) || value.penWidthPt < 0.5 || value.penWidthPt > 24)

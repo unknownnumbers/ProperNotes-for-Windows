@@ -71,6 +71,7 @@ struct OpenResult {
     int pageCount = 0;
     QVector<PageGeometry> geometry;
     QMap<int, PageAnnotations> annotations;
+    QVector<PaperStyle> paperStyles;
     qint64 fileSize = -1;
     QDateTime modifiedUtc;
 };
@@ -717,6 +718,9 @@ void MainWindow::updateUi()
     const bool filesReady = !m_fileBusy && !m_backupBusy && !m_preferencesBusy && !m_workspaceLoading && !m_thumbnailBrowser && !m_closingAll;
     const bool preferencesReady = !m_preferencesBusy && !m_backupBusy && !m_fileBusy && m_preferencesWritable && !m_closingAll;
     m_openAction->setEnabled(filesReady);
+    m_newPaperAction->setEnabled(paperActionsReady());
+    m_insertPaperAction->setEnabled(editable && paperActionsReady());
+    m_paperStyleAction->setEnabled(editable && paperActionsReady());
     m_saveAction->setEnabled(editable && filesReady && (m_dirty || textEditing));
     m_saveAsAction->setEnabled(editable && filesReady);
     m_settingsAction->setEnabled(filesReady && m_preferencesLoaded);
@@ -830,7 +834,7 @@ void MainWindow::resolveUnsaved(const std::function<void()>& continuation)
     const bool renderPending = m_renderTimer->isActive();
     m_renderTimer->stop();
     QMessageBox box(QMessageBox::Question, QStringLiteral("保存修改"),
-                    QStringLiteral("当前 PDF 有未保存的批注。是否先保存？"),
+                    QStringLiteral("当前 PDF 有未保存的修改。是否先保存？"),
                     QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
     box.setDefaultButton(QMessageBox::Save);
     const auto result = box.exec();
@@ -847,7 +851,7 @@ void MainWindow::resolveUnsaved(const std::function<void()>& continuation)
     }
 }
 
-void MainWindow::beginOpen(const QString& path)
+void MainWindow::beginOpen(const QString& path, std::optional<PaperPageOptions> creation)
 {
     m_view->finishGesture();
     resetTextSearch(false);
@@ -857,16 +861,18 @@ void MainWindow::beginOpen(const QString& path)
     m_renderTickets.clear();m_sidebarRequestBusy=false;
     m_view->setRenderingSuspended(true);
     m_fileBusy=true;updateUi();
-    statusBar()->showMessage(QStringLiteral("正在打开 PDF…"));
+    statusBar()->showMessage(creation ? QStringLiteral("正在创建 PDF…") : QStringLiteral("正在打开 PDF…"));
     const auto opening=m_openingTab>=0&&m_openingTab<m_tabs.size()?m_tabs[m_openingTab]:std::shared_ptr<TabState>();
     m_openingTab=-1;
     const auto session=std::make_shared<DocumentSession>();session->preferences=m_services->preferences;m_allSessions->append(session);
     const QPointer<MainWindow> window(this);
-    QMetaObject::invokeMethod(m_workerContext,[session,window,path,opening]{
+    QMetaObject::invokeMethod(m_workerContext,[session,window,path,opening,creation]{
         OpenResult result;
         try {
             auto candidate=std::make_unique<PdfDocument>();
-            if(!candidate->open(path))result.error=candidate->lastError();
+            const bool loaded = creation ? candidate->createBlank(creation->size, creation->count, creation->style)
+                                         : candidate->open(path);
+            if(!loaded)result.error=candidate->lastError();
             else if(candidate->pageCount()<1)result.error=QStringLiteral("此 PDF 没有可显示的页面。");
             else {
                 bool valid=true;
@@ -878,12 +884,14 @@ void MainWindow::beginOpen(const QString& path)
                         result.error=QStringLiteral("PDF 页面坐标无法安全显示。");valid=false;break;
                     }
                     result.geometry.append(geometry);result.annotations.insert(page,candidate->annotations(page));
+                    result.paperStyles.append(candidate->paperStyle(page));
                 }
                 if(valid){
                     const auto size=result.geometry.front().displaySize;
                     const qreal density=std::max(qreal(1e-6),std::min({qreal(1),16000/size.width(),16000/size.height(),std::sqrt(6000000/(size.width()*size.height()))}));
                     const auto first=candidate->renderPage(0,density);
                     if(!first||!first.pdfToImage.isInvertible())result.error=first.error.isEmpty()?QStringLiteral("PDF 首页无法完整显示。"):first.error;
+                    else if(creation && !candidate->save(path))result.error=candidate->lastError();
                     else {
                         result.path=candidate->currentPath();result.pageCount=candidate->pageCount();
                         result.readOnly=candidate->isReadOnly();result.readOnlyReason=candidate->readOnlyReason();
@@ -894,7 +902,7 @@ void MainWindow::beginOpen(const QString& path)
             }
         }catch(...){result.error=exceptionText();}
         if(!window)return;
-        QMetaObject::invokeMethod(window.data(),[window,session,opening,result=std::move(result)]{
+        QMetaObject::invokeMethod(window.data(),[window,session,opening,creating=creation.has_value(),result=std::move(result)]{
             if(!window)return;
             if(!result.ok){
                 if(opening)opening->loadError=result.error;
@@ -921,6 +929,7 @@ void MainWindow::beginOpen(const QString& path)
             window->m_path=result.path;window->m_readOnly=result.readOnly;window->m_readOnlyReason=result.readOnlyReason;
             window->m_pageCount=result.pageCount;window->m_currentPage=0;window->m_targetPage=0;
             window->m_pageAnnotations=result.annotations;window->m_savedAnnotations=result.annotations;window->m_geometry=result.geometry;
+            window->m_paperStyles=result.paperStyles;window->m_paperDirty=false;
             window->m_dirty=false;++window->m_documentGeneration;window->m_contentRevision=0;window->m_backedUpRevision=0;window->m_backupWarning.clear();
             window->m_editUndo.clear();window->m_editRedo.clear();window->m_historyBytes=0;
             window->m_viewHistory.clear();window->m_viewHistoryIndex=-1;window->m_lastViewReason.clear();
@@ -942,7 +951,8 @@ void MainWindow::beginOpen(const QString& path)
             WorkspaceStore::rememberReading(window->m_workspace->values,entry);
             window->stashActiveTab();window->rememberOpenedFile();
             window->finishFileOperation();window->scheduleBackup();window->m_sidebarPreviewTimer->start();
-            window->statusBar()->showMessage(result.readOnly?QStringLiteral("PDF 以只读方式打开。"):QStringLiteral("PDF 已打开。"));
+            window->statusBar()->showMessage(creating ? QStringLiteral("空白 PDF 已创建。") :
+                result.readOnly ? QStringLiteral("PDF 以只读方式打开。") : QStringLiteral("PDF 已打开。"));
             if(tab->hadUnsavedChanges){
                 window->statusBar()->showMessage(QStringLiteral("上次会话标记有未保存修改。本次打开的是磁盘 PDF；请到“本地备份”核对副本。"),20000);
                 tab->hadUnsavedChanges=false;
@@ -1092,6 +1102,7 @@ void MainWindow::performSave(const QString& path, const QByteArray& expectedTarg
                     window->m_backedUpRevision = 0;
                 window->m_path = savedPath;
                 window->m_savedAnnotations = snapshot;
+                window->m_paperDirty = false;
                 window->m_dirty = window->m_pageAnnotations != snapshot;
                 window->m_resumeRenderAfterSaveFailure = false;
                 window->rememberOpenedFile(true,oldPath);

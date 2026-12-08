@@ -15,6 +15,9 @@ namespace pdf { class PDFDocument; }
 
 namespace propernotes {
 
+enum class PaperStyle { Blank, Ruled, Grid, Dots, RuledMargin, Vertical };
+inline constexpr int MaxPaperPagesPerOperation = 100;
+
 // One worker thread must own and call each instance. Returned QImage and ink
 // values are detached snapshots suitable for transfer to the GUI thread.
 class PdfDocument final {
@@ -26,6 +29,15 @@ public:
 
     // Transactional: an unsuccessful open leaves the current document intact.
     bool open(const QString& path);
+    // Creates an unsaved document. The caller must give its first save a path.
+    bool createBlank(const QSizeF& size, int count, PaperStyle style);
+    // Inserts before index, or appends at pageCount(). The page tree and
+    // editable annotations move together. A failure leaves both intact.
+    bool insertBlankPages(int index, const QSizeF& size, int count, PaperStyle style);
+    // Paper is PDF page content beneath the original content and annotations.
+    // Blank removes a paper layer previously added by ProperNotes.
+    bool setPaperStyle(int page, PaperStyle style);
+    PaperStyle paperStyle(int page) const;
     // Empty path means the current file. Performs conflict checks and an atomic
     // commit; protected or unrecognised editing data is never overwritten.
     bool save(const QString& path = {}, const QByteArray& expectedTargetSha256 = {});
