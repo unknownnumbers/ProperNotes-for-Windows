@@ -8,6 +8,8 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
+0.3.23 places the outline, page thumbnails and annotations behind one navigation sidebar button. 原生 0.3.23 可透過同一個導覽側欄按鈕開啟目錄、頁面縮圖及批注。原生 0.3.23 可通过同一个导航侧栏按钮打开目录、页面缩略图和批注。
+
 0.3.22 adds an editable PDF outline, undoable outline and page edits, and quick insertion from the page thumbnails with a configurable paper style. 原生 0.3.22 新增可編輯的 PDF 目錄、可復原的目錄與頁面操作，以及可設定預設紙張樣式的縮圖快速插頁。原生 0.3.22 新增可编辑的 PDF 目录、可撤销的目录与页面操作，以及可设置默认纸张样式的缩略图快速插页。
 
 0.3.21 adds blank PDFs, blank page insertion, six paper styles and 0-second corner hiding. 原生 0.3.21 支援新建空白 PDF、插入空白頁、六種紙張樣式與 0 秒隱藏。原生 0.3.21 支持新建空白 PDF、插入空白页、六种纸张样式和 0 秒隐藏。

@@ -21,7 +21,6 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
-#include <QTabWidget>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -121,19 +120,7 @@ void MainWindow::buildReaderChrome()
         button->setAccessibleName(action->text()); railLayout->addWidget(button); return button;
     };
     railButton(m_openAction); railButton(m_saveAction);
-    auto addPanel = [this, railButton](const QString& label, int index) {
-        auto* action = new QAction(label, this); action->setCheckable(true);
-        auto* button = railButton(action);
-        connect(action, &QAction::triggered, this, [this,index] {
-            const bool show = !m_preferences.sidebarVisible || m_navigationTabs->currentIndex() != index;
-            m_navigationTabs->setCurrentIndex(index);
-            if (show != m_preferences.sidebarVisible) {auto values=m_preferences;values.sidebarVisible=show;persistPreferences(values);}
-            else refreshReaderChrome();
-        });
-        return button;
-    };
-    m_pagesRail = addPanel(QStringLiteral("页面预览"),PagesTab);
-    m_annotationsRail = addPanel(QStringLiteral("批注列表"),AnnotationsTab);
+    railButton(m_sidebarAction);
     railButton(m_review->find);
     railLayout->addStretch(1);
     railButton(m_followAction);
@@ -156,8 +143,6 @@ void MainWindow::buildReaderChrome()
     auto* reader = new QWidget;
     auto* row = new QHBoxLayout(reader); row->setContentsMargins(0,0,0,0); row->setSpacing(0);
     row->addWidget(rail); row->addWidget(m_splitter,1); layout->insertWidget(index,reader,1);
-    connect(m_navigationTabs,&QTabWidget::currentChanged,this,[this]{refreshReaderChrome();});
-
     // Page selection stays available above the canvas, independent of the
     // transient zoom/history groups. It uses the same navigation command.
     auto* pages = new QFrame(m_view->viewport()); pages->setObjectName(QStringLiteral("readerPagePicker"));
@@ -206,7 +191,7 @@ void MainWindow::commitChromePageNumber()
 void MainWindow::refreshReaderChrome()
 {
     if (!m_palettePinAction) return;
-    for (const auto& item : QList<QPair<QAction*,QString>>{{m_openAction,"open"},{m_saveAction,"save"},{m_settingsAction,"settings"},
+    for (const auto& item : QList<QPair<QAction*,QString>>{{m_openAction,"open"},{m_saveAction,"save"},{m_settingsAction,"settings"},{m_sidebarAction,"pages"},
             {m_followAction,"mouse"},{m_backAction,"back"},{m_forwardAction,"forward"},{m_undoAction,"undo"},{m_redoAction,"redo"},
             {m_zoomOutAction,"minus"},{m_zoomInAction,"zoom-in"},{m_overviewAction,"overview"},{m_review->find,"search"}})
         item.first->setIcon(uiIcon(item.second,palette()));
@@ -216,12 +201,6 @@ void MainWindow::refreshReaderChrome()
     m_palettePinAction->setToolTip(m_preferences.favoritesBar.pinned?QStringLiteral("解除工具栏位置与长度固定"):QStringLiteral("固定工具栏位置与长度"));
     m_fullScreenAction->setChecked(isFullScreen());
     m_fullScreenAction->setIcon(uiIcon(isFullScreen()?QStringLiteral("restore"):QStringLiteral("fullscreen"),palette()));
-    m_pagesRail->defaultAction()->setChecked(m_preferences.sidebarVisible && m_navigationTabs->currentIndex()==PagesTab);
-    m_annotationsRail->defaultAction()->setChecked(m_preferences.sidebarVisible && m_navigationTabs->currentIndex()==AnnotationsTab);
-    m_pagesRail->defaultAction()->setEnabled(m_sidebarAction->isEnabled());
-    m_annotationsRail->defaultAction()->setEnabled(m_sidebarAction->isEnabled());
-    m_pagesRail->setIcon(uiIcon(QStringLiteral("pages"),palette()));
-    m_annotationsRail->setIcon(uiIcon(QStringLiteral("annotations"),palette()));
     if (m_appendPage) m_appendPage->setIcon(uiIcon(QStringLiteral("plus"), palette()));
     if (m_preferences.uniformControlsHideDelay) {
         const int delay = m_preferences.controlsHideDelayMs;

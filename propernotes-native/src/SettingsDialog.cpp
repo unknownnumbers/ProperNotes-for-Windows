@@ -91,7 +91,7 @@ SettingsDialog::SettingsDialog(const AppPreferenceValues& value, const QString& 
     m_theme->addItem(QStringLiteral("深色"), QStringLiteral("dark"));
     m_theme->setCurrentIndex(m_theme->findData(value.theme));
     form->addRow(QStringLiteral("主题"), m_theme);
-    m_sidebar = new QCheckBox(QStringLiteral("显示页面侧栏"));
+    m_sidebar = new QCheckBox(QStringLiteral("显示导航侧栏"));
     m_sidebar->setChecked(value.sidebarVisible);
     form->addRow(m_sidebar);
     m_sidebarWidth = new QSpinBox;

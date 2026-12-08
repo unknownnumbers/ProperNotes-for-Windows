@@ -6,7 +6,8 @@ Original explanatory text: CC BY-SA 4.0. See COPYRIGHT.md.
 
 ### Outline and quick page editing
 
-Open the Pages sidebar to switch between Outline, Pages and Annotations. In
+Use the navigation sidebar button on the left to show or hide the sidebar.
+Switch between Outline, Pages and Annotations inside it. In
 Outline, add a titled entry for the current page or click an existing local
 entry to jump. Right-click an entry to rename or remove it. Drag above or below
 an entry to change order, onto it to make a child, or onto empty space to move
@@ -320,7 +321,7 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 ### 目錄與快速頁面操作
 
-開啟頁面側欄，在「目錄」「頁面」「批注」間切換。目錄可為目前頁新增標題，點擊跳頁，右鍵重新命名或刪除。拖曳到項目上方或下方調序，拖至項目上成為子項，拖到空白處移至最上層。
+用左側的導航側欄圖示開啟或收起側欄，在「目錄」「頁面」「批注」間切換。目錄可為目前頁新增標題，點擊跳頁，右鍵重新命名或刪除。拖曳到項目上方或下方調序，拖至項目上成為子項，拖到空白處移至最上層。
 
 頁面縮圖右鍵可在前後插頁、改紙張或刪頁，末頁下方「＋」可直接加頁。快速插頁採用「設定 → 閱讀與會話 → 插入空白頁的預設紙張」。可用 Ctrl+Z／Ctrl+Y 復原或重做目錄、頁面與批注修改，再儲存到 PDF。
 
@@ -440,7 +441,7 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 
 ### 目录与快捷页面操作
 
-打开页面预览侧栏，在「目录」「页面」「批注」间切换。目录可为当前页添加标题，点击跳页，右键重命名或删除。拖到条目上方或下方可调整顺序，拖到条目上成为子项，拖到空白区域移到顶层。
+用左侧的导航侧栏图标打开或收起侧栏，在「目录」「页面」「批注」间切换。目录可为当前页添加标题，点击跳页，右键重命名或删除。拖到条目上方或下方可调整顺序，拖到条目上成为子项，拖到空白区域移到顶层。
 
 右键页面缩略图可在前后插页、修改纸张样式或删除。末页下方「＋」可直接加页。快捷插页使用「设置 → 阅读与会话 → 插入空白页的默认纸张」，尺寸沿用相邻页，超出支持范围时使用 A4。用 Ctrl+Z／Ctrl+Y 撤销或重做目录、页面和批注修改，保存后写入 PDF。
 

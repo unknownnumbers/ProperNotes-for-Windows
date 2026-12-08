@@ -260,8 +260,6 @@ private:
     ReadingControls* m_readingControls = nullptr;
     QAction* m_palettePinAction = nullptr;
     QAction* m_fullScreenAction = nullptr;
-    QToolButton* m_pagesRail = nullptr;
-    QToolButton* m_annotationsRail = nullptr;
     QLineEdit* m_chromePageNumber = nullptr;
     QIntValidator* m_chromePageValidator = nullptr;
     bool m_chromePageDraft = false;

@@ -8,6 +8,9 @@ Developed through human and AI collaboration. Some AI-assisted material has not 
 
 ## English (en)
 
+0.3.23 uses one navigation sidebar button for Outline, Pages and Annotations.
+Reopening the sidebar returns to its selected tab.
+
 0.3.22 adds an editable PDF outline beside the Pages and Annotations tabs.
 Page thumbnails offer insertion, paper style and deletion. A plus button after
 the last page adds a blank page using the default paper setting. Outline and
@@ -240,6 +243,8 @@ Original code is GPL-3.0-only; original explanatory documentation is CC BY-SA 4.
 
 ## Traditional Chinese (zh-TC)
 
+0.3.23 以一個圖示開啟或收起導航側欄，目錄、頁面與批注在側欄內切換。重新開啟時回到原先的分頁。
+
 0.3.22 在側欄加入可編輯的 PDF 目錄，支援拖曳調整順序與層級。從頁面縮圖右鍵可插頁、改紙張、刪頁，末頁下方「＋」按預設紙張直接加頁。目錄、頁面和批注共用復原與重做。
 
 0.3.21 支援新建空白 PDF、在目前頁後插入空白頁、套用紙張樣式，以及將角落控件的隱藏時間設為 0 秒。
@@ -326,6 +331,8 @@ Unicode 原文仍可編輯; 不打包字型, 缺字型時編輯覆蓋層可能�
 完整便攜包以 `Start-ProperNotes.cmd` 啟動, 不需要 WebView2、Node.js 或本機 Qt SDK. 依賴下載及構建只在 GitHub 託管流程執行, 普通啟動不構建或安裝. 實際編譯及驗收範圍見包內紀錄; 構建流程不啟動應用或測試. 原創程式 GPL-3.0-only, 原創說明 CC BY-SA 4.0, 第三方保留原條款.
 
 ## Simplified Chinese (zh-SC)
+
+0.3.23 用一个图标打开或收起导航侧栏，目录、页面和批注在侧栏内切换。重新打开时回到原先的标签。
 
 0.3.22 在侧栏加入可编辑的 PDF 目录，支持拖动调整顺序和层级。页面缩略图右键可插页、改纸张、删页，末页下方「＋」按默认纸张直接加页。目录、页面和批注共用撤销与重做。
 

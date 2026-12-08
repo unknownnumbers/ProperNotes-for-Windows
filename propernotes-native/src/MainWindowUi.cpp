@@ -125,7 +125,8 @@ void MainWindow::buildUi() {
     m_saveAction=files->addAction(QStringLiteral("保存")); m_saveAction->setShortcut(QKeySequence::Save);
     m_saveAsAction=files->addAction(QStringLiteral("另存为")); m_saveAsAction->setShortcut(QKeySequence::SaveAs);
     m_fileLabel=new QLabel; m_fileLabel->setTextFormat(Qt::PlainText); files->addWidget(m_fileLabel);
-    m_sidebarAction=files->addAction(QStringLiteral("页面侧栏")); m_sidebarAction->setCheckable(true);
+    m_sidebarAction=files->addAction(QStringLiteral("导航侧栏")); m_sidebarAction->setCheckable(true);
+    m_sidebarAction->setToolTip(QStringLiteral("打开或收起导航侧栏（目录、页面、批注）"));
     m_overviewAction=files->addAction(QStringLiteral("展开页面"));
     m_settingsAction=files->addAction(QStringLiteral("设置")); m_backupsAction=files->addAction(QStringLiteral("本地备份"));
     connect(m_openAction,&QAction::triggered,this,&MainWindow::chooseOpenFile);
