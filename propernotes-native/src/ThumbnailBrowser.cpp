@@ -25,6 +25,28 @@ namespace propernotes {
 namespace {
 constexpr qint64 ThumbnailCacheBytes = 24LL * 1024 * 1024;
 constexpr int MaximumThumbnails = 1024;
+constexpr int LastRowBottomGap = 16;
+
+class ThumbnailListView final : public QListView {
+public:
+    using QListView::QListView;
+
+protected:
+    void updateGeometries() override
+    {
+        auto* scroll = verticalScrollBar();
+        const int previous = scroll->value();
+        QListView::updateGeometries();
+        // The laid-out content includes the caption in every grid cell.
+        // Leave clearance under the final caption when the grid scrolls.
+        const int overflow = contentsSize().height() - viewport()->height();
+        if (overflow <= 0 || !model() || model()->rowCount() <= 0) return;
+        const int maximum = int(std::min<qint64>(qint64(overflow) + LastRowBottomGap,
+            std::numeric_limits<int>::max()));
+        scroll->setMaximum(maximum);
+        scroll->setValue(previous);
+    }
+};
 }
 
 class ThumbnailPageModel final : public QAbstractListModel {
@@ -143,7 +165,7 @@ ThumbnailBrowser::ThumbnailBrowser(QWidget* parent) : QDialog(parent)
     auto* close = new QPushButton(QStringLiteral("Return (Esc)"), this);
     controls->addWidget(close);
     layout->addLayout(controls);
-    m_list = new QListView(this);
+    m_list = new ThumbnailListView(this);
     m_list->setViewMode(QListView::IconMode);
     m_list->setMovement(QListView::Static);
     m_list->setResizeMode(QListView::Adjust);
@@ -243,19 +265,37 @@ void ThumbnailBrowser::refreshVisible()
     if (!isVisible() || m_pages.isEmpty())
         return;
     const QSize grid = cellSize();
-    const int columns = std::max(1, m_list->viewport()->width() / grid.width());
-    const int firstRow = std::max(0, m_list->verticalScrollBar()->value() / grid.height() - 1);
+    const int count = m_model->rowCount();
+    const QRect firstCell = m_list->visualRect(m_model->index(0, 0));
+    if (!firstCell.isValid()) return;
+    // Find the first item on the next row from the layout. The view reserves
+    // space for its scrollbar and may wrap at an exact cell-width boundary.
+    int low = 1;
+    int high = count;
+    while (low < high) {
+        const int middle = low + (high - low) / 2;
+        if (m_list->visualRect(m_model->index(middle, 0)).top() == firstCell.top())
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    const int columns = low;
+    const int offset = std::max(0, -firstCell.top());
+    const int firstRow = std::max(0, offset / grid.height() - 1);
     const int rowCount = m_list->viewport()->height() / grid.height() + 4;
-    const int first = std::min(int(m_pages.size()), firstRow * columns);
-    const int last = std::min(int(m_pages.size()), (firstRow + rowCount) * columns);
+    const int first = std::min(count, firstRow * columns);
+    const int last = std::min(count, (firstRow + rowCount) * columns);
+    const int centerRow = (offset + m_list->viewport()->height() / 2) / grid.height();
+    m_priorityPage = qBound(first, centerRow * columns + columns / 2, std::max(first, last - 1));
     m_wanted.clear();
     // Model rows are lightweight; only visible and adjacent images are requested.
     for (int page = first; page < last; ++page)
         m_wanted.insert(page);
     if (m_wanted.size() > MaximumThumbnails) {
         QVector<int> candidates(m_wanted.cbegin(), m_wanted.cend());
-        const int center = (first + last) / 2;
-        std::sort(candidates.begin(), candidates.end(), [center](int a, int b) { return std::abs(a - center) < std::abs(b - center); });
+        std::sort(candidates.begin(), candidates.end(), [this](int a, int b) {
+            return std::abs(a - m_priorityPage) < std::abs(b - m_priorityPage);
+        });
         m_wanted.clear();
         for (int i = 0; i < MaximumThumbnails; ++i)
             m_wanted.insert(candidates[i]);
@@ -275,16 +315,13 @@ void ThumbnailBrowser::requestNext()
         return;
     int next = -1;
     int nearest = std::numeric_limits<int>::max();
-    const int columns = std::max(1, m_list->viewport()->width() / cellSize().width());
-    const int middle = (m_list->verticalScrollBar()->value() + m_list->viewport()->height() / 2)
-        / cellSize().height() * columns + columns / 2;
     for (int page : m_wanted) {
         const auto cached = m_cache.constFind(page);
         const qreal scale = rasterScaleFor(page);
         if (m_failed.contains(page) || (cached != m_cache.cend() && cached->scale >= scale * 0.90 && cached->scale <= scale * 1.6))
             continue;
-        if (std::abs(page - middle) < nearest) {
-            nearest = std::abs(page - middle);
+        if (std::abs(page - m_priorityPage) < nearest) {
+            nearest = std::abs(page - m_priorityPage);
             next = page;
         }
     }
@@ -360,11 +397,22 @@ void ThumbnailBrowser::trimCache()
 
 bool ThumbnailBrowser::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched == m_list->viewport() && event->type() == QEvent::Wheel) {
+    if (watched != m_list->viewport()) return QDialog::eventFilter(watched, event);
+    if (event->type() == QEvent::Resize) {
+        m_refreshTimer.start(0);
+    } else if (event->type() == QEvent::Wheel) {
         auto* wheel = static_cast<QWheelEvent*>(event);
         if (wheel->modifiers().testFlag(Qt::ControlModifier)) {
             const int delta = wheel->angleDelta().y() != 0 ? wheel->angleDelta().y() : wheel->pixelDelta().y();
             setThumbnailWidth(m_thumbnailWidth + (delta > 0 ? 12 : delta < 0 ? -12 : 0));
+            wheel->accept();
+            return true;
+        }
+        const QPoint pixels = wheel->pixelDelta();
+        if (pixels.y() != 0 && std::abs(pixels.y()) >= std::abs(pixels.x())) {
+            auto* scroll = m_list->verticalScrollBar();
+            const qint64 position = qint64(scroll->value()) - pixels.y();
+            scroll->setValue(int(qBound<qint64>(scroll->minimum(), position, scroll->maximum())));
             wheel->accept();
             return true;
         }

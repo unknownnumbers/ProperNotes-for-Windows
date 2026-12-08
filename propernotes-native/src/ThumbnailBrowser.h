@@ -62,6 +62,7 @@ private:
     quint64 m_nextRequest = 0;
     quint64 m_clock = 0;
     quint64 m_requestId = 0;
+    int m_priorityPage = 0;
     int m_requestPage = -1;
     qreal m_requestScale = 1;
     int m_thumbnailWidth = 180;

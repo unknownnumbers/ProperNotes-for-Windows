@@ -8,6 +8,9 @@ Developed through human and AI collaboration. Some AI-assisted material has not 
 
 ## English (en)
 
+0.3.19 handles pixel scrolling in the full-screen page overview, leaves room
+under the last row's page numbers, and requests previews using the actual grid.
+
 In 0.3.18, select an annotation to lock or unlock it and edit its appearance.
 Locked annotations remain selectable and copyable. Mixed selections apply edits
 to eligible unlocked objects. Text boxes scale and rotate with other movable
@@ -218,6 +221,8 @@ Original code is GPL-3.0-only; original explanatory documentation is CC BY-SA 4.
 
 ## Traditional Chinese (zh-TC)
 
+0.3.19 修正「展開頁面」的像素捲動，最後一列頁碼下方留出空間，並依實際排列載入縮圖。
+
 0.3.18 可在選取批注後鎖定、解鎖及修改適用外觀。鎖定的批注仍可選取和複製。混選時只修改符合條件且未鎖定的物件。文字框可與可移動批注一同等比縮放和旋轉，審閱標記仍定位在原文字上。鎖定和變換可復原，並隨 PDF 儲存。操作見[便攜版指南](PORTABLE.md)。
 
 0.3.17 源碼修正垂直工具框的角落避讓：保留使用者選定的水平位置及左右錨點，只在同一水平位置縮短工具框高度，並按需要最小幅度調整上下位置。中間收藏區捲動，圖示寬度和觸控尺寸維持固定；使用者仍可從解鎖把手或鍵盤自行左右移動。被動調整保留保存的錨點、垂直比例和要求高度；同一水平位置放不下固定控件及最小收藏區時暫時隱藏，空間恢復後自動顯示。此規則取代 0.3.16 的自動水平移位。源碼準備時仍待雲端編譯及打包，沒有在使用者 PC 安裝、啟動應用或執行測試，實際操作仍待驗收。
@@ -296,6 +301,8 @@ Unicode 原文仍可編輯; 不打包字型, 缺字型時編輯覆蓋層可能�
 完整便攜包以 `Start-ProperNotes.cmd` 啟動, 不需要 WebView2、Node.js 或本機 Qt SDK. 依賴下載及構建只在 GitHub 託管流程執行, 普通啟動不構建或安裝. 實際編譯及驗收範圍見包內紀錄; 構建流程不啟動應用或測試. 原創程式 GPL-3.0-only, 原創說明 CC BY-SA 4.0, 第三方保留原條款.
 
 ## Simplified Chinese (zh-SC)
+
+0.3.19 修正「展开页面」的像素滚动，最后一排页码下方留出空间，并按实际排列加载缩略图。
 
 0.3.18 可在选中批注后锁定、解锁及修改适用外观。锁定的批注仍可选中和复制。混选时只修改符合条件且未锁定的对象。文字框可与可移动批注一起等比缩放和旋转，审阅标记仍定位在原文字上。锁定和变换可撤销，并随 PDF 保存。操作见[便携版指南](PORTABLE.md)。
 
