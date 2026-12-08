@@ -234,6 +234,7 @@ private:
     QPointF m_transformStart;
     bool m_transformRejected = false;
     QPlainTextEdit* m_editor = nullptr;
+    QWidget* m_selectionActionsBackground = nullptr;
     QToolButton* m_objectStyleButton = nullptr;
     QToolButton* m_objectCutButton = nullptr;
     QToolButton* m_objectCopyButton = nullptr;

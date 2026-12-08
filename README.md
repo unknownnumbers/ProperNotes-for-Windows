@@ -8,7 +8,7 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
-0.3.19 improves full-screen page overview scrolling and leaves room below the final row's page numbers. Preview requests follow the actual grid layout. 原生 0.3.19 修正展開頁面捲動與末列頁碼顯示。原生 0.3.19 修正展开页面滚动与末排页码显示。
+0.3.19 improves full-screen page overview scrolling and leaves room below the final row's page numbers. The selection bar has a distinct background and a Delete action for editable annotations. 原生 0.3.19 修正展開頁面捲動與末列頁碼，並為選區操作列加入背景及刪除。原生 0.3.19 修正展开页面滚动与末排页码，并为选区操作条加入背景和删除。
 
 0.3.18 adds undoable annotation locks, editable appearance for selected text boxes
 and text review marks, and uniform scaling and rotation of text boxes. See the

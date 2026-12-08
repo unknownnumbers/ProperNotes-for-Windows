@@ -20,6 +20,7 @@
 #include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPalette>
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPointingDevice>
@@ -237,6 +238,27 @@ struct StyleNumber {
     bool changed() const { return input && (apply ? apply->isChecked() : input->value() != initial); }
 };
 
+class SelectionActionsBackground final : public QWidget {
+public:
+    explicit SelectionActionsBackground(QWidget* parent) : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        hide();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QColor border = palette().color(QPalette::WindowText);
+        border.setAlpha(112);
+        painter.setPen(border);
+        painter.setBrush(palette().window());
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8);
+    }
+};
+
 class SelectionActionButton final : public QToolButton {
 public:
     SelectionActionButton(const QString& label, const QString& description, QWidget* parent) : QToolButton(parent)
@@ -280,6 +302,7 @@ InkCanvas::InkCanvas(QWidget* parent) : QWidget(parent)
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setAccessibleName(QStringLiteral("PDF 页面和批注"));
+    m_selectionActionsBackground = new SelectionActionsBackground(this);
     m_objectStyleButton = new SelectionActionButton(QStringLiteral("样式"), QStringLiteral("编辑所选批注的样式"), this);
     m_objectCutButton = new SelectionActionButton(QStringLiteral("剪切"), QStringLiteral("剪切所选的批注"), this);
     m_objectCopyButton = new SelectionActionButton(QStringLiteral("复制"), QStringLiteral("复制所选的批注"), this);
@@ -774,8 +797,9 @@ void InkCanvas::updateSelectionActions()
 {
     const std::array buttons {m_objectStyleButton, m_objectCutButton, m_objectCopyButton,
         m_deleteSelectionButton, m_lockSelectionButton, m_unlockSelectionButton};
-    const auto hideActions = [&buttons] {
+    const auto hideActions = [this, &buttons] {
         for (auto* button : buttons) button->hide();
+        m_selectionActionsBackground->hide();
     };
     if (m_gesture != Gesture::None || m_editor || m_objectStyleDialog || m_externalPenContact || !m_editingEnabled
         || m_pageIndex < 0 || m_background.isNull() || m_tool != Tool::Select || m_selection.isEmpty()) {
@@ -783,7 +807,6 @@ void InkCanvas::updateSelectionActions()
         return;
     }
 
-    const bool anchored = hasSelectedTextMarkup();
     const bool editable = hasEditableSelection();
     const bool copyable = hasObjectSelection();
     bool locked = false;
@@ -800,12 +823,15 @@ void InkCanvas::updateSelectionActions()
     }
     const QRectF visibleFrame = frame.intersected(QRectF(visible));
     QVector<QToolButton*> actions;
-    const std::array shown {editable, hasCuttableObjects(), copyable, anchored && editable, editable, locked};
+    const std::array shown {editable, hasCuttableObjects(), copyable, editable, editable, locked};
     for (size_t i = 0; i < buttons.size(); ++i) {
         if (shown[i]) actions.append(buttons[i]);
         else buttons[i]->hide();
     }
-    if (actions.isEmpty()) return;
+    if (actions.isEmpty()) {
+        m_selectionActionsBackground->hide();
+        return;
+    }
 
     constexpr int gap = 3;
     QSize buttonSize;
@@ -828,6 +854,9 @@ void InkCanvas::updateSelectionActions()
     const int x = std::clamp(qRound(visibleFrame.right()) - extent.width(), available.x(), maxX);
     const int y = below <= maxY ? std::max(below, available.y()) : std::clamp(above, available.y(), maxY);
     QPoint position(x, y);
+    constexpr int padding = 4;
+    m_selectionActionsBackground->setGeometry(QRect(position, extent).adjusted(-padding, -padding, padding, padding));
+    m_selectionActionsBackground->show();
     const QPoint step = horizontal ? QPoint(buttonSize.width() + gap, 0) : QPoint(0, buttonSize.height() + gap);
     for (auto* button : std::as_const(actions)) {
         button->setGeometry(QRect(position, buttonSize));
