@@ -412,7 +412,7 @@ bool ThumbnailBrowser::eventFilter(QObject* watched, QEvent* event)
         if (pixels.y() != 0 && std::abs(pixels.y()) >= std::abs(pixels.x())) {
             auto* scroll = m_list->verticalScrollBar();
             const qint64 position = qint64(scroll->value()) - pixels.y();
-            scroll->setValue(int(qBound<qint64>(scroll->minimum(), position, scroll->maximum())));
+            scroll->setValue(int(std::clamp<qint64>(position, scroll->minimum(), scroll->maximum())));
             wheel->accept();
             return true;
         }
