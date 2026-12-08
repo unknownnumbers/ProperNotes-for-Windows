@@ -232,7 +232,7 @@ void MainWindow::applyPreferences(const AppPreferenceValues& values)
         ? InkCanvas::EraseMode::PartialStroke : InkCanvas::EraseMode::WholeStroke);
     m_view->setEraserRadius(effective.tools.eraserRadiusPt);
     m_view->setEditTextMarkups(values.editTextMarkups);
-    m_view->setSelectionShape(values.lassoSelection ? InkCanvas::SelectionShape::Lasso : InkCanvas::SelectionShape::Rectangle);
+    m_view->setSelectionShape(effectiveLassoSelection() ? InkCanvas::SelectionShape::Lasso : InkCanvas::SelectionShape::Rectangle);
     m_view->setInputFollowsTool(values.tools.inputFollowsTool);
     QColor textColor = effective.penColor;
     textColor.setAlphaF(effective.tools.opacity);
@@ -727,10 +727,7 @@ void MainWindow::updateUi()
     const bool structureEditable = canEditStructure();
     m_insertPaperAction->setEnabled(structureEditable);
     m_paperStyleAction->setEnabled(structureEditable);
-    if (m_appendPage) {
-        m_appendPage->setVisible(document);
-        m_appendPage->setEnabled(structureEditable);
-    }
+    if (m_appendPage) m_appendPage->setEnabled(structureEditable);
     m_outlinePane->setEnabled(ready);
     m_outlinePane->setWritable(structureEditable && m_outlineEditable);
     m_saveAction->setEnabled(editable && filesReady && (m_dirty || textEditing));
@@ -769,7 +766,7 @@ void MainWindow::updateUi()
     m_pageNumber->setMaximum(std::max(1,m_pageCount));
     if (document) {
         m_pageNumber->setValue(std::max(1,m_currentPage+1));
-        m_pages->setCurrentRow(m_currentPage);
+        if (m_pages->currentRow() != m_currentPage) m_pages->setCurrentRow(m_currentPage);
     }
     const auto mode=m_view->layoutMode();
     const QString nameMode=mode==DocumentView::LayoutMode::SinglePage?QStringLiteral("single"):

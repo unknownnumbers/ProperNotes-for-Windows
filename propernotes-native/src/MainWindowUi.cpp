@@ -33,9 +33,33 @@ namespace propernotes {
 void MainWindow::populateSidebarPages()
 {
     const QSignalBlocker blocked(m_pages);
+    m_appendPage.clear();
     m_pages->clear();
     for (int page = 0; page < m_pageCount; ++page)
         m_pages->addItem(new QListWidgetItem(m_sidebarPlaceholder, QStringLiteral("第 %1 页").arg(page + 1)));
+    if (m_pageCount < 1) return;
+
+    // Keep the action in the same scroll area as the pages. This trailing
+    // row can receive button input without becoming a selected PDF page.
+    auto* item = new QListWidgetItem(m_pages);
+    item->setFlags(Qt::NoItemFlags);
+    auto* row = new QWidget(m_pages->viewport());
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 12, 0, 10);
+    auto* append = new QToolButton(row);
+    append->setText(QStringLiteral("空白页"));
+    append->setToolTip(QStringLiteral("在文档末尾插入空白页"));
+    append->setAccessibleName(append->toolTip());
+    append->setIconSize(QSize(20, 20));
+    append->setIcon(uiIcon(QStringLiteral("plus"), palette()));
+    append->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    append->setMinimumHeight(44);
+    append->setEnabled(canEditStructure());
+    layout->addWidget(append, 0, Qt::AlignHCenter);
+    item->setSizeHint(QSize(1, row->sizeHint().height()));
+    m_pages->setItemWidget(item, row);
+    connect(append, &QToolButton::clicked, this, [this] { insertPaperPage(m_pageCount, m_pageCount - 1); });
+    m_appendPage = append;
 }
 
 void MainWindow::syncStrokeStyleControls(const ToolPreferences& tools, qreal penWidth)
@@ -134,6 +158,7 @@ void MainWindow::buildUi() {
             if (lasso == m_preferences.lassoSelection) return;
             auto preferences = m_preferences;
             preferences.lassoSelection = lasso;
+            beginPendingDefaultChange();
             persistPreferences(preferences);
         });
         return action;
@@ -312,31 +337,14 @@ void MainWindow::buildUi() {
     auto* nav = new QVBoxLayout(m_navigation);
     nav->setContentsMargins(0, 0, 0, 0);
     m_navigationTabs = new QTabWidget;
-    auto* pagePane = new QWidget;
-    auto* pageLayout = new QVBoxLayout(pagePane);
-    pageLayout->setContentsMargins(0, 0, 0, 4);
-    pageLayout->setSpacing(4);
-    m_pages = new QListWidget(pagePane);
+    m_pages = new QListWidget;
     m_pages->setIconSize(QSize(120, 170));
-    m_pages->setUniformItemSizes(true);
+    m_pages->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_pages->setContextMenuPolicy(Qt::CustomContextMenu);
-    pageLayout->addWidget(m_pages, 1);
-    auto* append = new QToolButton(pagePane);
-    append->setText(QStringLiteral("空白页"));
-    append->setToolTip(QStringLiteral("在文档末尾插入空白页"));
-    append->setAccessibleName(append->toolTip());
-    append->setIconSize(QSize(20, 20));
-    append->setIcon(uiIcon(QStringLiteral("plus"), palette()));
-    append->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    append->setMinimumHeight(44);
-    append->hide();
-    pageLayout->addWidget(append, 0, Qt::AlignHCenter);
-    connect(append, &QToolButton::clicked, this, [this] { insertPaperPage(m_pageCount, m_pageCount - 1); });
-    m_appendPage = append;
     m_outlinePane = new OutlinePane;
     m_annotationList = new AnnotationListPane;
     m_navigationTabs->addTab(m_outlinePane, QStringLiteral("目录"));
-    m_navigationTabs->addTab(pagePane, QStringLiteral("页面"));
+    m_navigationTabs->addTab(m_pages, QStringLiteral("页面"));
     m_navigationTabs->addTab(m_annotationList, QStringLiteral("批注"));
     m_navigationTabs->setCurrentIndex(PagesTab);
     connect(m_outlinePane, &OutlinePane::addRequested, this, &MainWindow::addOutlineEntry);

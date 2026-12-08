@@ -474,14 +474,15 @@ void MainWindow::rememberPersistentTool()
     if (!m_liveFavorite || (m_tool == InkCanvas::Tool::TextSelect && !review) || isSingleUse(m_tool)) return;
     FavoriteState::RuntimeTool state;
     state.tool=m_tool;
-    state.snapshot=review ? *review : captureFavorite(m_tool,effectiveToolPreferences(),m_color,effectivePenWidth(),favoriteToolName(m_tool));
+    state.snapshot=review ? *review : captureFavorite(m_tool,effectiveToolPreferences(),m_color,effectivePenWidth(),{},effectiveLassoSelection());
     state.snapshot.id=QUuid(); // Runtime default snapshots are not stored favorites.
     if(m_liveFavorite->active&&m_liveFavorite->active->tool==m_tool&&!m_liveFavorite->active->id.isNull())state.favorite=m_liveFavorite->active;
     auto& history=m_liveFavorite->persistent;
     for(qsizetype index=history.size();index>0;--index){
         const auto& old=history[index-1];
         const bool samePreset=(!old.favorite&&!state.favorite)||(old.favorite&&state.favorite&&old.favorite->id==state.favorite->id);
-        if(old.tool==state.tool&&samePreset&&old.snapshot.markupKind==state.snapshot.markupKind)history.removeAt(index-1);
+        if(old.tool==state.tool&&samePreset&&old.snapshot.markupKind==state.snapshot.markupKind&&
+            old.snapshot.lassoSelection==state.snapshot.lassoSelection)history.removeAt(index-1);
     }
     history.append(std::move(state));
     if(history.size()>64)history.removeFirst();
@@ -538,9 +539,10 @@ void MainWindow::updateToolUi()
     m_highlighterAction->setChecked(m_tool == InkCanvas::Tool::Highlighter);
     m_eraserAction->setChecked(m_tool == InkCanvas::Tool::ObjectEraser);
     m_selectAction->setChecked(m_tool == InkCanvas::Tool::Select);
-    m_selectAction->setText(m_preferences.lassoSelection ? QStringLiteral("套索／移动") : QStringLiteral("框选／移动"));
-    m_rectangleSelectAction->setChecked(!m_preferences.lassoSelection);
-    m_lassoSelectAction->setChecked(m_preferences.lassoSelection);
+    const bool lasso = effectiveLassoSelection();
+    m_selectAction->setText(lasso ? QStringLiteral("套索／移动") : QStringLiteral("框选／移动"));
+    m_rectangleSelectAction->setChecked(!lasso);
+    m_lassoSelectAction->setChecked(lasso);
     if (m_favoritesBar) m_favoritesBar->setLassoSelection(m_preferences.lassoSelection);
     m_textAction->setChecked(m_tool == InkCanvas::Tool::TextBox);
     m_panAction->setChecked(m_tool == InkCanvas::Tool::Pan);
@@ -563,7 +565,7 @@ void MainWindow::updateToolUi()
         if (review)
             m_favoritesBar->setCurrentTool(*review);
         else
-            m_favoritesBar->setCurrentTool(m_tool,effectiveToolPreferences(),m_color,effectivePenWidth());
+            m_favoritesBar->setCurrentTool(m_tool,effectiveToolPreferences(),m_color,effectivePenWidth(),lasso);
         m_favoritesBar->setActiveFavoriteId(m_liveFavorite->active&&m_liveFavorite->active->tool==m_tool?m_liveFavorite->active->id:QUuid());
     }
 }

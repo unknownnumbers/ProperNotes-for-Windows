@@ -87,6 +87,13 @@ QString assetName(const QString& name)
 }
 QByteArray sourceSvg(const QString& asset)
 {
+    if(asset==QStringLiteral("lasso")){
+        // ProperNotes glyph. Use the same view box, stroke and theme as its toolbar neighbors.
+        return QByteArrayLiteral(R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path stroke-dasharray="2 3" d="M18 17c-3 2-8 2.6-11.7.6-3.7-2-4.3-5.5-1.9-8.5 2.3-3 7.5-4.5 11.7-3.4 4.6 1.2 6.2 4.8 4.5 8.1-.6 1.2-1.5 2.3-2.6 3.2Z"/>
+<path d="M18 17c-.9 1.2-.7 3 1 4"/>
+</svg>)svg");
+    }
     QFile file(QStringLiteral(":/propernotes/icons/lucide/%1.svg").arg(asset));
     return file.open(QIODevice::ReadOnly)?file.readAll():QByteArray{};
 }
@@ -107,7 +114,7 @@ QString favoriteSymbol(const FavoriteTool& favorite)
     case InkCanvas::Tool::TextBox:return QStringLiteral("textbox");
     case InkCanvas::Tool::TextSelect:return QStringLiteral("textselect");
     case InkCanvas::Tool::Pan:return QStringLiteral("hand");
-    case InkCanvas::Tool::Select:return QStringLiteral("select");
+    case InkCanvas::Tool::Select:return favorite.lassoSelection?QStringLiteral("lasso"):QStringLiteral("select");
     case InkCanvas::Tool::Line:return QStringLiteral("line");
     case InkCanvas::Tool::Arrow:return QStringLiteral("arrow");
     case InkCanvas::Tool::Rectangle:return QStringLiteral("rectangle");

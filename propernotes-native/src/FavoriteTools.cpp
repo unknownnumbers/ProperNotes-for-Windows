@@ -79,6 +79,8 @@ QJsonObject styleJson(const FavoriteTool& favorite)
     if (favorite.tool == InkCanvas::Tool::TextBox)
         return {{"color",favorite.color.name(QColor::HexRgb)},{"opacity",t.opacity},
                 {"family",t.textFamily},{"sizePt",t.textSizePt},{"singleUse",t.textSingleUse}};
+    if (favorite.tool == InkCanvas::Tool::Select)
+        return {{"lassoSelection", favorite.lassoSelection}};
     if (const auto shape = InkCanvas::shapeKind(favorite.tool))
         return shapeToolPreferenceJson(t.shapeToolPreference(*shape));
     return {};
@@ -119,11 +121,12 @@ FavoriteTool captureReviewFavorite(TextMarkupKind kind, const QColor& color, con
 }
 
 FavoriteTool captureFavorite(InkCanvas::Tool tool, const ToolPreferences& source, const QColor& color,
-                             qreal widthPt, const QString& name)
+                             qreal widthPt, const QString& name, bool lassoSelection)
 {
     FavoriteTool result;
     result.tool = tool;
-    result.name = name.isEmpty() ? favoriteToolName(tool) : name;
+    result.lassoSelection = tool == InkCanvas::Tool::Select && lassoSelection;
+    result.name = name.isEmpty() ? favoriteToolName(result) : name;
     if (tool == InkCanvas::Tool::Pen || tool == InkCanvas::Tool::TextBox) {
         result.color = color;
         result.color.setAlpha(255);
@@ -201,13 +204,20 @@ QString favoriteToolName(InkCanvas::Tool tool)
     return QStringLiteral("未知工具");
 }
 
+QString favoriteToolName(const FavoriteTool& favorite)
+{
+    if (favorite.markupKind) return textMarkupKindName(*favorite.markupKind);
+    if (favorite.tool == InkCanvas::Tool::Select && favorite.lassoSelection) return QStringLiteral("套索圈选");
+    return favoriteToolName(favorite.tool);
+}
+
 QString favoriteDescription(const FavoriteTool& favorite)
 {
     if (favorite.markupKind)
         return favorite.name + QLatin1Char('\n') + QStringLiteral("正文%1 · %2% 不透明度 · %3")
             .arg(textMarkupKindName(*favorite.markupKind)).arg(qRound(favorite.tools.opacity * 100))
             .arg(favorite.reviewSingleUse ? QStringLiteral("单次") : QStringLiteral("持续"));
-    QString detail = favoriteToolName(favorite.tool);
+    QString detail = favoriteToolName(favorite);
     if (favorite.tool == InkCanvas::Tool::Pen)
         detail += QStringLiteral(" · %1 pt · %2% 不透明度 · %3").arg(favorite.widthPt).arg(qRound(favorite.tools.opacity*100))
             .arg(favorite.tools.pressureEnabled ? QStringLiteral("压感 %1").arg(favorite.tools.pressureSensitivity) : QStringLiteral("固定线宽"));
@@ -261,6 +271,7 @@ bool validFavoriteTools(const QVector<FavoriteTool>& favorites, QString* error)
     QSet<QUuid> ids;
     for (const auto& f : favorites) {
         if (f.id.isNull() || ids.contains(f.id) || !safeName(f.name,80)) return fail();
+        if (f.lassoSelection && (f.tool != InkCanvas::Tool::Select || f.markupKind)) return fail();
         ids.insert(f.id);
         if (f.markupKind) {
             if (f.tool != InkCanvas::Tool::TextSelect || markupToken(*f.markupKind).isEmpty() || !f.color.isValid() ||
@@ -361,6 +372,9 @@ bool readFavoriteTools(const QJsonArray& array, QVector<FavoriteTool>& favorites
             if(!exactKeys(style,{"color","opacity","family","sizePt","singleUse"})||!readColor(style,f.color)||
                 !number(style,"opacity",0,1)||!style.value("family").isString()||!number(style,"sizePt",4,144)||!style.value("singleUse").isBool())return false;
             f.tools.opacity=style.value("opacity").toDouble();f.tools.textFamily=style.value("family").toString();f.tools.textSizePt=style.value("sizePt").toDouble();f.tools.textSingleUse=style.value("singleUse").toBool();
+        } else if (f.tool == InkCanvas::Tool::Select && settingsVersion >= 17) {
+            if (!exactKeys(style, {QStringLiteral("lassoSelection")}) || !style.value("lassoSelection").isBool()) return false;
+            f.lassoSelection = style.value("lassoSelection").toBool();
         } else if (const auto shape = InkCanvas::shapeKind(f.tool)) {
             if (!readShapeToolPreference(style, *shape, f.tools.shapeToolPreference(*shape))) return false;
         } else if (!style.isEmpty()) return false;

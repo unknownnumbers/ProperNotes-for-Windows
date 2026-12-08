@@ -105,10 +105,14 @@ public:
         m_name=new QLineEdit(initial.name);m_name->setMaxLength(80);m_form->addRow(QStringLiteral("预设名称"),m_name);
         m_kind=new QComboBox;
         for(auto kind:{InkCanvas::Tool::Pen,InkCanvas::Tool::Highlighter,InkCanvas::Tool::ObjectEraser,InkCanvas::Tool::TextBox,InkCanvas::Tool::TextSelect})m_kind->addItem(favoriteToolName(kind),int(kind));
+        m_kind->addItem(uiIcon(QStringLiteral("select"),palette()),favoriteToolName(InkCanvas::Tool::Select),int(InkCanvas::Tool::Select));
+        m_kind->addItem(uiIcon(QStringLiteral("lasso"),palette()),QStringLiteral("套索圈选"),LassoChoice);
+        m_kind->addItem(favoriteToolName(InkCanvas::Tool::Pan),int(InkCanvas::Tool::Pan));
         for(auto kind:ShapeTools)m_kind->addItem(favoriteToolName(kind),int(kind));
         for(auto kind:{TextMarkupKind::Highlight,TextMarkupKind::Underline,TextMarkupKind::Squiggly,TextMarkupKind::StrikeOut})m_kind->addItem(textMarkupKindName(kind),MarkupOffset+int(kind));
-        for(auto kind:{InkCanvas::Tool::Select,InkCanvas::Tool::Pan})m_kind->addItem(favoriteToolName(kind),int(kind));
-        m_kind->setCurrentIndex(m_kind->findData(initial.markupKind?MarkupOffset+int(*initial.markupKind):int(initial.tool)));
+        const int initialChoice=initial.markupKind?MarkupOffset+int(*initial.markupKind):
+            initial.lassoSelection?LassoChoice:int(initial.tool);
+        m_kind->setCurrentIndex(m_kind->findData(initialChoice));
         if(m_kind->currentIndex()<0)m_kind->setCurrentIndex(0);
         m_kind->setEnabled(library);m_form->addRow(QStringLiteral("工具"),m_kind);
         m_colorButton=new QPushButton(QStringLiteral("选择颜色…"));m_form->addRow(QStringLiteral("颜色"),m_colorButton);
@@ -149,7 +153,7 @@ public:
         const bool single=!m_continuous->isChecked();tools.penSingleUse=tools.eraserSingleUse=tools.textSingleUse=single;const int selected=m_kind->currentData().toInt();
         QString name=m_name->text().trimmed();if(name.isEmpty())name=m_kind->currentText();FavoriteTool result;
         if(selected>=MarkupOffset){result=captureReviewFavorite(TextMarkupKind(selected-MarkupOffset),m_color,name,single);result.tools.opacity=std::clamp(tools.opacity,1.0/255,1.0);}
-        else{const auto tool=InkCanvas::Tool(selected);if(tool==InkCanvas::Tool::Highlighter){tools.highlighterColor=m_color;tools.highlighterWidthPt=m_width->value();tools.highlighterOpacity=qRound(m_opacity->value());tools.highlighterSingleUse=single;}
+        else{const auto tool=toolForChoice(selected);if(tool==InkCanvas::Tool::Highlighter){tools.highlighterColor=m_color;tools.highlighterWidthPt=m_width->value();tools.highlighterOpacity=qRound(m_opacity->value());tools.highlighterSingleUse=single;}
             if(const auto shape=InkCanvas::shapeKind(tool)){
                 const auto& originalStyle=m_original.tools.shapeToolPreference(*shape).style;
                 auto& pref=tools.shapeToolPreference(*shape);pref.singleUse=single;pref.style.widthPt=m_width->value();pref.style.strokeColor=m_color;
@@ -160,14 +164,19 @@ public:
                     pref.style.fillColor.setAlpha(m_fillOpacity->value()==displayedFill?originalStyle.fillColor.alpha():qRound(m_fillOpacity->value()*255/100.0));
                 }
             }
-            result=captureFavorite(tool,tools,m_color,m_width->value(),name);
+            result=captureFavorite(tool,tools,m_color,m_width->value(),name,selected==LassoChoice);
         }result.id=m_original.id;return result;
     }
 private:
+    static InkCanvas::Tool toolForChoice(int choice)
+    {
+        if(choice==LassoChoice)return InkCanvas::Tool::Select;
+        return choice>=MarkupOffset?InkCanvas::Tool::TextSelect:InkCanvas::Tool(choice);
+    }
     void updateColor(){m_colorButton->setIcon(uiIcon(QStringLiteral("plus"),palette(),m_color));m_colorButton->setText(m_color.name().toUpper());m_fillButton->setIcon(uiIcon(QStringLiteral("plus"),palette(),m_fillColor));m_fillButton->setText(m_fillColor.name().toUpper());}
     void loadKind(bool original) {
         const int selection=m_kind->currentData().toInt();const bool markup=selection>=MarkupOffset;
-        const auto tool=markup?InkCanvas::Tool::TextSelect:InkCanvas::Tool(selection);const auto shape=markup?std::nullopt:InkCanvas::shapeKind(tool);
+        const auto tool=toolForChoice(selection);const auto shape=InkCanvas::shapeKind(tool);
         const bool pen=tool==InkCanvas::Tool::Pen,highlighter=tool==InkCanvas::Tool::Highlighter,eraser=tool==InkCanvas::Tool::ObjectEraser,text=tool==InkCanvas::Tool::TextBox,fill=shape&&isAreaShape(*shape);
         m_form->setRowVisible(m_colorButton,pen||highlighter||text||markup||shape.has_value());m_form->setRowVisible(m_width,pen||highlighter||shape.has_value());m_form->setRowVisible(m_opacity,pen||highlighter||text||markup||shape.has_value());m_form->setRowVisible(m_fillButton,fill);m_form->setRowVisible(m_fillOpacity,fill);m_form->setRowVisible(m_pressure,pen);m_form->setRowVisible(m_sensitivity,pen);m_form->setRowVisible(m_mode,eraser);m_form->setRowVisible(m_radius,eraser);m_form->setRowVisible(m_family,text);m_form->setRowVisible(m_size,text);m_form->setRowVisible(m_continuous,pen||highlighter||eraser||text||markup||shape.has_value());
         m_width->setRange(highlighter?MinHighlighterWidthPt:0.5,highlighter?MaxHighlighterWidthPt:24);m_opacity->setDecimals(highlighter||shape?0:2);m_opacity->setRange(highlighter||shape?1.0:markup?100.0/255:0.0,100);
@@ -178,6 +187,7 @@ private:
         m_continuous->setChecked(!single);if(!original&&m_library)m_name->setText(m_kind->currentText());updateColor();
     }
     static constexpr int MarkupOffset=100;
+    static constexpr int LassoChoice=-1;
     FavoriteTool m_original;QColor m_color,m_fillColor{Qt::black};bool m_library;
     QFormLayout* m_form=nullptr;QLineEdit* m_name=nullptr;QComboBox* m_kind=nullptr;QPushButton* m_colorButton=nullptr;QDoubleSpinBox* m_width=nullptr;QDoubleSpinBox* m_opacity=nullptr;QPushButton* m_fillButton=nullptr;QSpinBox* m_fillOpacity=nullptr;QCheckBox* m_pressure=nullptr;QSpinBox* m_sensitivity=nullptr;QComboBox* m_mode=nullptr;QDoubleSpinBox* m_radius=nullptr;QFontComboBox* m_family=nullptr;QDoubleSpinBox* m_size=nullptr;QCheckBox* m_continuous=nullptr;
 };
@@ -275,8 +285,8 @@ void FavoritesBar::setFavorites(const QVector<FavoriteTool>& favorites)
     if(favorites.size()>m_favorites.size()){for(const auto& favorite:favorites)if(indexOf(favorite.id)<0)m_revealId=favorite.id;}
     m_favorites=favorites;rebuild();
 }
-void FavoritesBar::setCurrentTool(InkCanvas::Tool tool,const ToolPreferences& tools,const QColor& color,qreal width)
-{setCurrentTool(captureFavorite(tool,tools,color,width,QStringLiteral("当前工具")));}
+void FavoritesBar::setCurrentTool(InkCanvas::Tool tool,const ToolPreferences& tools,const QColor& color,qreal width,bool lasso)
+{setCurrentTool(captureFavorite(tool,tools,color,width,QStringLiteral("当前工具"),lasso));}
 void FavoritesBar::setCurrentTool(const FavoriteTool& current){m_currentTool=current;setActiveFavoriteId(m_activeId);}
 void FavoritesBar::setActiveFavoriteId(const QUuid& id)
 {
@@ -307,7 +317,7 @@ void FavoritesBar::setLassoSelection(bool lasso)
         QStringLiteral("矩形框选／移动（右键切换选择方式）");
     m_select->setToolTip(label);
     m_select->setAccessibleName(label);
-    m_select->setIcon(uiIcon(lasso?QStringLiteral("circle"):QStringLiteral("select"),palette()));
+    m_select->setIcon(uiIcon(lasso?QStringLiteral("lasso"):QStringLiteral("select"),palette()));
 }
 void FavoritesBar::setPinned(bool pinned)
 {if(!m_writable||m_hostClosing)return;if(m_gesture)handleGesture(m_gesture->kind,3,m_gesture->origin);hideDockPreview();m_layoutTimer.stop();auto preferences=currentLayout();preferences.pinned=pinned;Q_EMIT barPreferencesEdited(preferences);}
@@ -359,7 +369,7 @@ void FavoritesBar::rebuild()
 int FavoritesBar::indexOf(const QUuid& id)const{for(int i=0;i<m_favorites.size();++i)if(m_favorites[i].id==id)return i;return -1;}
 void FavoritesBar::openLibrary()
 {
-    if(!m_activationEnabled&&!m_writable)return;auto seed=m_currentTool;seed.id=QUuid::createUuid();seed.name=seed.markupKind?textMarkupKindName(*seed.markupKind):favoriteToolName(seed.tool);FavoriteEditor editor(seed,true,m_writable&&m_favorites.size()<128,m_activationEnabled,this);
+    if(!m_activationEnabled&&!m_writable)return;auto seed=m_currentTool;seed.id=QUuid::createUuid();seed.name=favoriteToolName(seed);FavoriteEditor editor(seed,true,m_writable&&m_favorites.size()<128,m_activationEnabled,this);
     const int result=editor.exec();if(result!=FavoriteEditor::SavePreset&&result!=FavoriteEditor::UseTool)return;const auto favorite=editor.value();
     if(result==FavoriteEditor::SavePreset){if(!m_writable||m_favorites.size()>=128)return;auto candidate=m_favorites;candidate.append(favorite);if(m_activationEnabled)Q_EMIT activated(favorite);Q_EMIT favoritesEdited(candidate);}
     else if(m_activationEnabled)Q_EMIT activated(favorite);
@@ -872,7 +882,7 @@ bool FavoritesBar::event(QEvent* e)
 {
     const auto type=e->type();const bool result=QWidget::event(e);
     if(type==QEvent::Resize)placeResizeEdges();
-    if(m_scroll&&(type==QEvent::PaletteChange||type==QEvent::ApplicationPaletteChange)){m_pan->setIcon(uiIcon(QStringLiteral("hand"),palette()));m_select->setIcon(uiIcon(m_lassoSelection?QStringLiteral("circle"):QStringLiteral("select"),palette()));m_selectMore->setIcon(uiIcon(QStringLiteral("ellipsis"),palette()));m_add->setIcon(uiIcon(QStringLiteral("plus"),palette()));m_move->setIcon(uiIcon(QStringLiteral("move"),palette()));rebuild();}return result;
+    if(m_scroll&&(type==QEvent::PaletteChange||type==QEvent::ApplicationPaletteChange)){m_pan->setIcon(uiIcon(QStringLiteral("hand"),palette()));m_select->setIcon(uiIcon(m_lassoSelection?QStringLiteral("lasso"):QStringLiteral("select"),palette()));m_selectMore->setIcon(uiIcon(QStringLiteral("ellipsis"),palette()));m_add->setIcon(uiIcon(QStringLiteral("plus"),palette()));m_move->setIcon(uiIcon(QStringLiteral("move"),palette()));rebuild();}return result;
 }
 void FavoritesBar::closeEvent(QCloseEvent* e){if(!m_hostClosing)setUserVisible(false);e->accept();}
 }

@@ -156,6 +156,7 @@ void MainWindow::clearActiveDocument() {
     m_viewHistory.clear();m_viewHistoryIndex=-1;m_lastViewReason.clear();
     m_pageCount=0;m_currentPage=-1;m_targetPage=-1;m_dirty=false;m_readOnly=false;
     m_contentRevision=0;m_backedUpRevision=0;m_sidebarReady.clear();m_sidebarIcons.clear();
+    m_appendPage.clear();
     {const QSignalBlocker block(m_pages);m_pages->clear();}
     m_annotationList->clearDocument();
 }
@@ -392,6 +393,12 @@ ToolPreferences MainWindow::effectiveToolPreferences() const {
     if(m_liveFavorite&&m_liveFavorite->active)propernotes::applyFavorite(*m_liveFavorite->active,tools,color,width);
     return tools;
 }
+bool MainWindow::effectiveLassoSelection() const
+{
+    if (m_liveFavorite && m_liveFavorite->active && m_liveFavorite->active->tool == InkCanvas::Tool::Select)
+        return m_liveFavorite->active->lassoSelection;
+    return m_preferences.lassoSelection;
+}
 void MainWindow::clearFavoriteSelection() {if(m_liveFavorite)m_liveFavorite->active.reset();}
 void MainWindow::applyFavorite(const FavoriteTool& favorite) {
     if(m_fileBusy||m_backupBusy||m_preferencesBusy||m_thumbnailBrowser||m_settingsDialog||m_closingAll)return;
@@ -414,9 +421,11 @@ void MainWindow::addCurrentFavorite() {
     if(!m_preferencesWritable||m_preferencesBusy||m_fileBusy||m_backupBusy||m_closingAll)return;
     if (m_tool == InkCanvas::Tool::TextSelect) { favoriteTextReview(); return; }
     m_view->finishGesture();
-    bool ok=false;const QString name=QInputDialog::getText(this,QStringLiteral("收藏当前工具"),QStringLiteral("预设名称"),QLineEdit::Normal,favoriteToolName(m_tool),&ok);
+    const bool lasso = m_tool == InkCanvas::Tool::Select && effectiveLassoSelection();
+    const QString defaultName = lasso ? QStringLiteral("套索圈选") : favoriteToolName(m_tool);
+    bool ok=false;const QString name=QInputDialog::getText(this,QStringLiteral("收藏当前工具"),QStringLiteral("预设名称"),QLineEdit::Normal,defaultName,&ok);
     if(!ok||name.trimmed().isEmpty())return;
-    auto values=m_preferences;values.favorites.append(captureFavorite(m_tool,effectiveToolPreferences(),m_color,effectivePenWidth(),name.trimmed()));
+    auto values=m_preferences;values.favorites.append(captureFavorite(m_tool,effectiveToolPreferences(),m_color,effectivePenWidth(),name.trimmed(),lasso));
     persistPreferences(values);
 }
 } // namespace propernotes

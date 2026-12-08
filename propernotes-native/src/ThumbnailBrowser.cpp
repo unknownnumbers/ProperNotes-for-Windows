@@ -26,26 +26,69 @@ namespace propernotes {
 namespace {
 constexpr qint64 ThumbnailCacheBytes = 24LL * 1024 * 1024;
 constexpr int MaximumThumbnails = 1024;
-constexpr int LastRowBottomGap = 36;
+constexpr int AppendTopGap = 32;
+constexpr int AppendBottomGap = 20;
 
 class ThumbnailListView final : public QListView {
 public:
     using QListView::QListView;
+
+    void setAppendButton(QPushButton* button)
+    {
+        m_append = button;
+        m_append->installEventFilter(this);
+        updateGeometries();
+    }
 
 protected:
     void updateGeometries() override
     {
         auto* scroll = verticalScrollBar();
         const int previous = scroll->value();
+        const bool keepEnd = scroll->maximum() > 0 && previous == scroll->maximum();
         QListView::updateGeometries();
-        // The laid-out content includes the caption in every grid cell.
-        // Leave clearance under the final caption when the grid scrolls.
-        if (!model() || model()->rowCount() <= 0) return;
-        const qint64 overflow = qint64(contentsSize().height()) + LastRowBottomGap - viewport()->height();
+        if (!m_append) return;
+        const bool hasLayout = model() && model()->rowCount() > 0 && contentsSize().height() > 0;
+        m_append->setVisible(hasLayout);
+        if (!hasLayout) return;
+
+        // Reserve the button below the complete grid in scroll coordinates.
+        // The item model and preview work still cover only actual PDF pages.
+        m_append->resize(m_append->sizeHint().expandedTo(m_append->minimumSize()));
+        const qint64 overflow = appendTop() + m_append->height() + AppendBottomGap - viewport()->height();
         const int maximum = int(std::clamp<qint64>(overflow, 0, std::numeric_limits<int>::max()));
         scroll->setMaximum(maximum);
-        scroll->setValue(previous);
+        scroll->setValue(keepEnd ? maximum : previous);
+        positionAppendButton();
     }
+
+    void scrollContentsBy(int dx, int dy) override
+    {
+        QListView::scrollContentsBy(dx, dy);
+        positionAppendButton();
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (watched == m_append && event->type() == QEvent::FocusIn &&
+            !viewport()->rect().contains(m_append->geometry()))
+            verticalScrollBar()->setValue(verticalScrollBar()->maximum());
+        return QListView::eventFilter(watched, event);
+    }
+
+private:
+    qint64 appendTop() const { return qint64(contentsSize().height()) + AppendTopGap; }
+
+    void positionAppendButton()
+    {
+        if (!m_append || m_append->isHidden()) return;
+        const int x = std::max(0, (viewport()->width() - m_append->width()) / 2);
+        const int y = int(std::clamp<qint64>(appendTop() - verticalOffset(),
+            -m_append->height(), viewport()->height()));
+        m_append->move(x, y);
+    }
+
+    QPushButton* m_append = nullptr;
 };
 }
 
@@ -166,7 +209,8 @@ ThumbnailBrowser::ThumbnailBrowser(QWidget* parent) : QDialog(parent)
     auto* close = new QPushButton(QStringLiteral("Return (Esc)"), this);
     controls->addWidget(close);
     layout->addLayout(controls);
-    m_list = new ThumbnailListView(this);
+    auto* list = new ThumbnailListView(this);
+    m_list = list;
     m_list->setViewMode(QListView::IconMode);
     m_list->setMovement(QListView::Static);
     m_list->setResizeMode(QListView::Adjust);
@@ -185,16 +229,14 @@ ThumbnailBrowser::ThumbnailBrowser(QWidget* parent) : QDialog(parent)
     m_list->viewport()->installEventFilter(this);
     QScroller::grabGesture(m_list->viewport(), QScroller::TouchGesture);
     layout->addWidget(m_list, 1);
-    auto* footer = new QHBoxLayout;
-    footer->addStretch();
-    m_append = new QPushButton(uiIcon(QStringLiteral("plus"), palette()), QStringLiteral("添加空白页"), this);
+    m_append = new QPushButton(uiIcon(QStringLiteral("plus"), palette()), QStringLiteral("添加空白页"), m_list->viewport());
     m_append->setIconSize(QSize(20, 20));
     m_append->setAutoDefault(false);
     m_append->setMinimumHeight(44);
     m_append->setToolTip(QStringLiteral("在文档末尾插入空白页"));
     m_append->setEnabled(false);
-    footer->addWidget(m_append);
-    layout->addLayout(footer);
+    list->setAppendButton(m_append);
+    QWidget::setTabOrder(m_list, m_append);
     m_refreshTimer.setSingleShot(true);
     m_refreshTimer.setInterval(25);
     connect(&m_refreshTimer, &QTimer::timeout, this, &ThumbnailBrowser::refreshVisible);
@@ -257,6 +299,8 @@ void ThumbnailBrowser::setThumbnailWidth(int width)
     if (width == m_thumbnailWidth)
         return;
     const QModelIndex anchor = m_list->currentIndex();
+    auto* scroll = m_list->verticalScrollBar();
+    const bool atEnd = scroll->maximum() > 0 && scroll->value() == scroll->maximum();
     m_thumbnailWidth = width;
     m_slider->setValue(width);
     m_sizeLabel->setText(QStringLiteral("%1 px").arg(width));
@@ -264,7 +308,8 @@ void ThumbnailBrowser::setThumbnailWidth(int width)
     m_failed.clear();
     m_list->setGridSize(cellSize());
     m_list->doItemsLayout();
-    if (anchor.isValid())
+    if (atEnd) scroll->setValue(scroll->maximum());
+    else if (anchor.isValid())
         m_list->scrollTo(anchor, QAbstractItemView::EnsureVisible);
     m_refreshTimer.start(0);
     Q_EMIT thumbnailWidthChanged(width);

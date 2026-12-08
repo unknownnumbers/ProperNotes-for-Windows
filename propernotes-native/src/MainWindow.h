@@ -177,6 +177,7 @@ private:
     void addCurrentFavorite();
     void clearFavoriteSelection();
     ToolPreferences effectiveToolPreferences() const;
+    bool effectiveLassoSelection() const;
     qreal effectivePenWidth() const;
     void rememberPersistentTool();
     void beginPendingDefaultChange();

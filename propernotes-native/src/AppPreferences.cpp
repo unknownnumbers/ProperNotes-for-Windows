@@ -13,14 +13,31 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace propernotes {
 namespace {
 constexpr qint64 MaximumSettingsBytes = 256 * 1024;
 constexpr int MaximumRoots = 32;
-constexpr int SettingsSchemaVersion = 16;
+constexpr int SettingsSchemaVersion = 17;
+constexpr int MaximumSeedSources = 64;
+
+using PortableVersion = std::array<int, 4>;
+
+std::optional<PortableVersion> portableVersion(const QString& directoryName)
+{
+    static const QRegularExpression pattern(QStringLiteral(
+        "^ProperNotes-for-Windows-(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\."
+        "(0|[1-9][0-9]{0,5})-native-preview\\.([1-9][0-9]{0,5})-win-x64\\z"));
+    const auto match = pattern.match(directoryName);
+    if (!match.hasMatch()) return {};
+    return PortableVersion{match.captured(1).toInt(), match.captured(2).toInt(),
+                           match.captured(3).toInt(), match.captured(4).toInt()};
+}
 
 bool fail(QString* error, const QString& message)
 {
@@ -167,15 +184,38 @@ bool AppPreferences::load()
     m_baselineHash = m_baselineExists ? digest(bytes) : QByteArray();
     if (!m_baselineExists) {
         m_writable = true;
-        return true;
+        AppPreferenceValues seeded;
+        const bool inherited = seedFavorites(seeded);
+        if (inherited && save(seeded)) return true;
+
+        // An instance may have created the settings file while we found a seed.
+        // Read it normally since the current program's settings take precedence.
+        m_error.clear();
+        if (!readCurrent(&m_baselineExists, &bytes, &m_error)) {
+            m_writable = false;
+            return false;
+        }
+        if (!m_baselineExists) {
+            if (inherited) m_values = std::move(seeded);
+            return true;
+        }
+        m_writable = false;
+        m_baselineHash = digest(bytes);
     }
+    if (!parseValues(bytes, m_values, &m_error)) return false;
+    m_writable = true;
+    return true;
+}
+
+bool AppPreferences::parseValues(const QByteArray& bytes, AppPreferenceValues& values, QString* error, int* schema) const
+{
     QJsonParseError parse;
     const QJsonDocument document = QJsonDocument::fromJson(bytes, &parse);
     if (parse.error != QJsonParseError::NoError || !document.isObject())
-        return fail(&m_error, QStringLiteral("设置文件已损坏；采用临时默认值，不覆盖原文件。"));
+        return fail(error, QStringLiteral("设置文件已损坏；采用临时默认值，不覆盖原文件。"));
     const QJsonObject root = document.object();
     if (!integer(root.value(QStringLiteral("schemaVersion")), 1, SettingsSchemaVersion))
-        return fail(&m_error, QStringLiteral("设置版本不受支持；采用临时默认值，不覆盖原文件。"));
+        return fail(error, QStringLiteral("设置版本不受支持；采用临时默认值，不覆盖原文件。"));
     QStringList rootKeys{QStringLiteral("schemaVersion"), QStringLiteral("theme"), QStringLiteral("sidebarVisible"), QStringLiteral("sidebarWidth"),
                         QStringLiteral("penColor"), QStringLiteral("penWidthPt"), QStringLiteral("backup")};
     const int schemaVersion = root.value(QStringLiteral("schemaVersion")).toInt();
@@ -187,7 +227,7 @@ bool AppPreferences::load()
     if (schemaVersion >= 15) rootKeys.append(QStringLiteral("defaultPaperStyle"));
     if (schemaVersion >= 16) rootKeys.append(QStringLiteral("lassoSelection"));
     if (!exactKeys(root, rootKeys))
-        return fail(&m_error, QStringLiteral("设置文件含未知字段；未覆盖原文件。"));
+        return fail(error, QStringLiteral("设置文件含未知字段；未覆盖原文件。"));
     const QJsonObject backup = root.value(QStringLiteral("backup")).toObject();
     if (!root.value(QStringLiteral("theme")).isString() || !root.value(QStringLiteral("sidebarVisible")).isBool() ||
         !integer(root.value(QStringLiteral("sidebarWidth")), 112, 400) || !root.value(QStringLiteral("penColor")).isString() ||
@@ -195,18 +235,18 @@ bool AppPreferences::load()
         !exactKeys(backup, {QStringLiteral("intervalMinutes"), QStringLiteral("retainCount"), QStringLiteral("directory"), QStringLiteral("knownDirectories")}) ||
         !integer(backup.value(QStringLiteral("intervalMinutes")), 1, 1440) || !integer(backup.value(QStringLiteral("retainCount")), 0, 1000) ||
         !backup.value(QStringLiteral("directory")).isString() || !backup.value(QStringLiteral("knownDirectories")).isArray())
-        return fail(&m_error, QStringLiteral("设置字段类型或范围无效；未覆盖原文件。"));
+        return fail(error, QStringLiteral("设置字段类型或范围无效；未覆盖原文件。"));
     AppPreferenceValues candidate;
     if (schemaVersion >= 16) {
         const auto lasso = root.value(QStringLiteral("lassoSelection"));
         if (!lasso.isBool())
-            return fail(&m_error, QStringLiteral("选择方式设置无效，原设置文件保留。"));
+            return fail(error, QStringLiteral("选择方式设置无效，原设置文件保留。"));
         candidate.lassoSelection = lasso.toBool();
     }
     if (schemaVersion >= 15) {
         const auto style = root.value(QStringLiteral("defaultPaperStyle"));
         if (!integer(style, int(PaperStyle::Blank), int(PaperStyle::Vertical)))
-            return fail(&m_error, QStringLiteral("插页默认纸张样式无效，原设置文件保留。"));
+            return fail(error, QStringLiteral("插页默认纸张样式无效，原设置文件保留。"));
         candidate.defaultPaperStyle = PaperStyle(style.toInt());
     }
     if (schemaVersion >= 14) {
@@ -215,11 +255,11 @@ bool AppPreferences::load()
         if (!value.isObject() || !exactKeys(delay, {QStringLiteral("uniform"), QStringLiteral("commonMs"),
                 QStringLiteral("viewHistoryMs"), QStringLiteral("editHistoryMs"), QStringLiteral("zoomMs")}) ||
             !delay.value(QStringLiteral("uniform")).isBool())
-            return fail(&m_error, QStringLiteral("角落控件隐藏时间无效，原设置文件保留。"));
+            return fail(error, QStringLiteral("角落控件隐藏时间无效，原设置文件保留。"));
         for (const auto& key : {QStringLiteral("commonMs"), QStringLiteral("viewHistoryMs"),
                                 QStringLiteral("editHistoryMs"), QStringLiteral("zoomMs")}) {
             if (!integer(delay.value(key), MinControlsHideDelayMs, MaxControlsHideDelayMs))
-                return fail(&m_error, QStringLiteral("角落控件隐藏时间无效，原设置文件保留。"));
+                return fail(error, QStringLiteral("角落控件隐藏时间无效，原设置文件保留。"));
         }
         candidate.uniformControlsHideDelay = delay.value(QStringLiteral("uniform")).toBool();
         candidate.controlsHideDelayMs = delay.value(QStringLiteral("commonMs")).toInt();
@@ -229,7 +269,7 @@ bool AppPreferences::load()
     } else if (schemaVersion >= 10) {
         const auto delay = root.value(QStringLiteral("controlsHideDelaySeconds"));
         if (!integer(delay, 1, 30))
-            return fail(&m_error, QStringLiteral("角落控件隐藏时间无效，原设置文件保留。"));
+            return fail(error, QStringLiteral("角落控件隐藏时间无效，原设置文件保留。"));
         const int ms = delay.toInt() * 1000;
         candidate.controlsHideDelayMs = ms;
         candidate.viewHistoryHideDelayMs = ms;
@@ -239,16 +279,16 @@ bool AppPreferences::load()
     if (schemaVersion >= 2 &&
         (!root.value(QStringLiteral("tools")).isObject()
          || !readToolPreferences(root.value(QStringLiteral("tools")).toObject(), candidate.tools, schemaVersion)))
-        return fail(&m_error, QStringLiteral("工具设置字段无效，原设置文件保留。"));
+        return fail(error, QStringLiteral("工具设置字段无效，原设置文件保留。"));
     if (schemaVersion >= 3 &&
         (!root.value(QStringLiteral("favorites")).isArray() || !root.value(QStringLiteral("favoritesBar")).isObject() ||
          !readFavoriteTools(root.value(QStringLiteral("favorites")).toArray(), candidate.favorites, schemaVersion) ||
          !readFavoritesBar(root.value(QStringLiteral("favoritesBar")).toObject(), candidate.favoritesBar, schemaVersion)))
-        return fail(&m_error, QStringLiteral("工具收藏或收藏栏设置无效，原设置文件保留。"));
+        return fail(error, QStringLiteral("工具收藏或收藏栏设置无效，原设置文件保留。"));
     if (schemaVersion >= 8) {
         const auto editTextMarkups = root.value(QStringLiteral("editTextMarkups"));
         if (!editTextMarkups.isBool())
-            return fail(&m_error, QStringLiteral("正文审阅标记设置无效，原设置文件保留。"));
+            return fail(error, QStringLiteral("正文审阅标记设置无效，原设置文件保留。"));
         candidate.editTextMarkups = editTextMarkups.toBool();
     }
     candidate.theme = root.value(QStringLiteral("theme")).toString();
@@ -256,7 +296,7 @@ bool AppPreferences::load()
     candidate.sidebarWidth = root.value(QStringLiteral("sidebarWidth")).toInt();
     const QString color = root.value(QStringLiteral("penColor")).toString();
     if (!QRegularExpression(QStringLiteral("^#[0-9a-fA-F]{6}$")).match(color).hasMatch())
-        return fail(&m_error, QStringLiteral("设置中的笔颜色无效；未覆盖原文件。"));
+        return fail(error, QStringLiteral("设置中的笔颜色无效；未覆盖原文件。"));
     candidate.penColor = QColor(color);
     candidate.penWidthPt = root.value(QStringLiteral("penWidthPt")).toDouble();
     candidate.backupIntervalMinutes = backup.value(QStringLiteral("intervalMinutes")).toInt();
@@ -265,16 +305,64 @@ bool AppPreferences::load()
     candidate.backupDirectories.clear();
     for (const QJsonValue& entry : backup.value(QStringLiteral("knownDirectories")).toArray()) {
         if (!entry.isString())
-            return fail(&m_error, QStringLiteral("备份目录登记无效；未覆盖原文件。"));
+            return fail(error, QStringLiteral("备份目录登记无效；未覆盖原文件。"));
         candidate.backupDirectories.append(entry.toString());
     }
     candidate.backupDirectory = normalizeDirectory(candidate.backupDirectory);
     for (QString& directory : candidate.backupDirectories)
         directory = normalizeDirectory(directory);
-    if (!validate(candidate, &m_error))
+    if (!validate(candidate, error)) return false;
+    if (schema) *schema = schemaVersion;
+    values = std::move(candidate);
+    return true;
+}
+
+bool AppPreferences::seedFavorites(AppPreferenceValues& values) const
+{
+    const QFileInfo current(m_applicationDirectory);
+    const auto currentVersion = portableVersion(current.fileName());
+    if (!currentVersion || !sameDirectory(m_applicationDirectory, QFileInfo(m_applicationDirectoryAlias).absoluteFilePath()) ||
+        !plainParents(QDir(m_applicationDirectoryAlias).filePath(QFileInfo(filePath()).fileName()), nullptr))
         return false;
-    m_values = candidate;
-    m_writable = true;
+
+    const QFileInfoList entries = current.dir().entryInfoList(
+        {QStringLiteral("ProperNotes-for-Windows-*-native-preview.*-win-x64")},
+        QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::NoSort);
+    QVector<std::pair<PortableVersion, QString>> sources;
+    for (const auto& entry : entries) {
+        const auto version = portableVersion(entry.fileName());
+        if (version && *version < *currentVersion && !entry.isSymLink() && !entry.isJunction())
+            sources.append({*version, entry.absoluteFilePath()});
+    }
+    std::sort(sources.begin(), sources.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+
+    const auto defaultTools = favoriteToolsJson(defaultFavoriteTools());
+    std::optional<AppPreferenceValues> seed;
+    int checked = 0;
+    for (const auto& source : sources) {
+        const AppPreferences previous(source.second);
+        if (!sameDirectory(previous.m_applicationDirectory, source.second)) continue;
+        const QFileInfo file(previous.filePath());
+        if (!file.isFile() || file.isSymLink() || file.isJunction()) continue;
+        if (checked++ >= MaximumSeedSources) break;
+        bool exists = false;
+        QByteArray bytes;
+        AppPreferenceValues candidate;
+        int schema = 0;
+        if (!previous.readCurrent(&exists, &bytes, nullptr) || !exists ||
+            !previous.parseValues(bytes, candidate, nullptr, &schema) || schema < 3)
+            continue;
+        // A newer untouched built-in list should not bury a customized list.
+        // An intentionally cleared list differs from the built-in presets.
+        if (favoriteToolsJson(candidate.favorites) != defaultTools) {
+            seed = std::move(candidate);
+            break;
+        }
+        if (!seed) seed = std::move(candidate);
+    }
+    if (!seed) return false;
+    values.favorites = std::move(seed->favorites);
+    values.favoritesBar = std::move(seed->favoritesBar);
     return true;
 }
 

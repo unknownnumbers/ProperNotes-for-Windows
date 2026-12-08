@@ -29,7 +29,8 @@ public:
     void setFavorites(const QVector<FavoriteTool>& favorites);
     void setBarPreferences(const FavoritesBarPreferences& preferences, bool forcePlacement = false);
     void setCurrentTool(const FavoriteTool& liveSnapshot);
-    void setCurrentTool(InkCanvas::Tool tool, const ToolPreferences& tools, const QColor& color, qreal widthPt);
+    void setCurrentTool(InkCanvas::Tool tool, const ToolPreferences& tools, const QColor& color, qreal widthPt,
+                        bool lasso = false);
     void setActiveFavoriteId(const QUuid& id);
     void setWritable(bool writable);
     void setActivationEnabled(bool enabled);

@@ -24,6 +24,7 @@ struct FavoriteTool {
     ToolPreferences tools;
     std::optional<TextMarkupKind> markupKind;
     bool reviewSingleUse = false;
+    bool lassoSelection = false;
 };
 
 struct FavoritesBarPreferences {
@@ -52,13 +53,14 @@ struct FavoritesBarPreferences {
 };
 
 FavoriteTool captureFavorite(InkCanvas::Tool tool, const ToolPreferences& tools,
-                             const QColor& color, qreal widthPt, const QString& name = {});
+                             const QColor& color, qreal widthPt, const QString& name = {}, bool lassoSelection = false);
 FavoriteTool captureReviewFavorite(TextMarkupKind kind, const QColor& color,
                                    const QString& name = {}, bool singleUse = false);
 QString textMarkupKindName(TextMarkupKind kind);
 // Merge into a runtime snapshot. Calling this never mutates any other preset.
 void applyFavorite(const FavoriteTool& favorite, ToolPreferences& tools, QColor& color, qreal& widthPt);
 QString favoriteToolName(InkCanvas::Tool tool);
+QString favoriteToolName(const FavoriteTool& favorite);
 QString favoriteDescription(const FavoriteTool& favorite);
 QVector<FavoriteTool> defaultFavoriteTools();
 bool validFavoriteTools(const QVector<FavoriteTool>& favorites, QString* error = nullptr);
