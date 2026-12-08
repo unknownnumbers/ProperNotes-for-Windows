@@ -202,13 +202,25 @@ FavoritesBar::FavoritesBar(QWidget* parent):QWidget(parent),m_viewport(parent)
     };
     m_topResize=edge(TopHandle,QStringLiteral("拖动工具栏上边缘调整高度，或使用上下方向键"));
     auto button=[this,layout](const QString& label,const QString& icon){auto* b=new QToolButton(this);b->setAutoRaise(true);configureReaderIconButton(b);b->setIcon(uiIcon(icon,palette()));b->setToolTip(label);b->setAccessibleName(label);layout->addWidget(b,0,Qt::AlignHCenter);return b;};
-    m_pan=button(QStringLiteral("平移"),QStringLiteral("hand"));m_pan->setCheckable(true);m_select=button(QStringLiteral("框选／移动"),QStringLiteral("select"));m_select->setCheckable(true);m_selectMore=button(QStringLiteral("框选选项"),QStringLiteral("ellipsis"));m_selectMore->hide();
+    m_pan=button(QStringLiteral("平移"),QStringLiteral("hand"));m_pan->setCheckable(true);
+    m_select=button(QStringLiteral("矩形框选／移动（右键切换选择方式）"),QStringLiteral("select"));
+    m_select->setCheckable(true);
+    m_select->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_selectMore=button(QStringLiteral("批注选择方式和选项"),QStringLiteral("ellipsis"));m_selectMore->hide();
     auto separator=[this,layout]{auto* line=new QFrame(this);line->setFrameShape(QFrame::HLine);line->setFixedHeight(8);m_separators.append(line);layout->addWidget(line);};separator();
     m_scroll=new QScrollArea(this);m_scroll->setObjectName(QStringLiteral("favoritesScroll"));m_scroll->setWidgetResizable(true);m_scroll->setFrameShape(QFrame::NoFrame);m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);m_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);m_scroll->setMinimumHeight(0);m_scroll->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Expanding);
     m_entries=new QWidget;m_entriesLayout=new QBoxLayout(QBoxLayout::TopToBottom,m_entries);m_entriesLayout->setContentsMargins(0,2,0,2);m_entriesLayout->setSpacing(2);m_scroll->setWidget(m_entries);m_scroll->viewport()->installEventFilter(this);QScroller::grabGesture(m_scroll->viewport(),QScroller::TouchGesture);layout->addWidget(m_scroll,1);separator();
     m_add=button(QStringLiteral("工具与选项：加入工具栏或使用"),QStringLiteral("plus"));m_move=handle(MoveHandle,QStringLiteral("移动工具栏，或使用方向键"),QStringLiteral("move"));
     m_bottomResize=edge(BottomHandle,QStringLiteral("拖动工具栏下边缘调整高度，或使用上下方向键"));
-    connect(m_pan,&QToolButton::clicked,this,[this]{if(m_activationEnabled)Q_EMIT fixedToolRequested(InkCanvas::Tool::Pan);});connect(m_select,&QToolButton::clicked,this,[this]{if(m_activationEnabled)Q_EMIT fixedToolRequested(InkCanvas::Tool::Select);});connect(m_selectMore,&QToolButton::clicked,this,&FavoritesBar::selectionOptionsRequested);connect(m_add,&QToolButton::clicked,this,&FavoritesBar::openLibrary);
+    connect(m_pan,&QToolButton::clicked,this,[this]{if(m_activationEnabled)Q_EMIT fixedToolRequested(InkCanvas::Tool::Pan);});
+    connect(m_select,&QToolButton::clicked,this,[this]{if(m_activationEnabled)Q_EMIT fixedToolRequested(InkCanvas::Tool::Select);});
+    connect(m_select,&QToolButton::customContextMenuRequested,this,[this](const QPoint& point){
+        if(m_activationEnabled)Q_EMIT selectionOptionsRequested(m_select->mapToGlobal(point));
+    });
+    connect(m_selectMore,&QToolButton::clicked,this,[this]{
+        if(m_activationEnabled)Q_EMIT selectionOptionsRequested(m_selectMore->mapToGlobal(QPoint(0,m_selectMore->height())));
+    });
+    connect(m_add,&QToolButton::clicked,this,&FavoritesBar::openLibrary);
     m_visibilityAction=new QAction(QStringLiteral("显示收藏工具栏"),this);m_visibilityAction->setCheckable(true);connect(m_visibilityAction,&QAction::triggered,this,&FavoritesBar::setUserVisible);
     m_layoutTimer.setSingleShot(true);m_layoutTimer.setInterval(300);connect(&m_layoutTimer,&QTimer::timeout,this,&FavoritesBar::recordLayout);
     m_avoidanceTimer.setSingleShot(true);m_avoidanceTimer.setInterval(0);
@@ -287,6 +299,16 @@ void FavoritesBar::setWritable(bool writable)
 }
 void FavoritesBar::setActivationEnabled(bool enabled)
 {m_activationEnabled=enabled;for(auto* b:m_buttons)b->setEnabled(enabled);m_pan->setEnabled(enabled);m_select->setEnabled(enabled);m_selectMore->setEnabled(enabled);m_add->setEnabled(enabled||m_writable);}
+void FavoritesBar::setLassoSelection(bool lasso)
+{
+    if(lasso==m_lassoSelection)return;
+    m_lassoSelection=lasso;
+    const QString label=lasso?QStringLiteral("套索圈选／移动（右键切换选择方式）"):
+        QStringLiteral("矩形框选／移动（右键切换选择方式）");
+    m_select->setToolTip(label);
+    m_select->setAccessibleName(label);
+    m_select->setIcon(uiIcon(lasso?QStringLiteral("circle"):QStringLiteral("select"),palette()));
+}
 void FavoritesBar::setPinned(bool pinned)
 {if(!m_writable||m_hostClosing)return;if(m_gesture)handleGesture(m_gesture->kind,3,m_gesture->origin);hideDockPreview();m_layoutTimer.stop();auto preferences=currentLayout();preferences.pinned=pinned;Q_EMIT barPreferencesEdited(preferences);}
 void FavoritesBar::syncPlacementControls()
@@ -850,7 +872,7 @@ bool FavoritesBar::event(QEvent* e)
 {
     const auto type=e->type();const bool result=QWidget::event(e);
     if(type==QEvent::Resize)placeResizeEdges();
-    if(m_scroll&&(type==QEvent::PaletteChange||type==QEvent::ApplicationPaletteChange)){m_pan->setIcon(uiIcon(QStringLiteral("hand"),palette()));m_select->setIcon(uiIcon(QStringLiteral("select"),palette()));m_selectMore->setIcon(uiIcon(QStringLiteral("ellipsis"),palette()));m_add->setIcon(uiIcon(QStringLiteral("plus"),palette()));m_move->setIcon(uiIcon(QStringLiteral("move"),palette()));rebuild();}return result;
+    if(m_scroll&&(type==QEvent::PaletteChange||type==QEvent::ApplicationPaletteChange)){m_pan->setIcon(uiIcon(QStringLiteral("hand"),palette()));m_select->setIcon(uiIcon(m_lassoSelection?QStringLiteral("circle"):QStringLiteral("select"),palette()));m_selectMore->setIcon(uiIcon(QStringLiteral("ellipsis"),palette()));m_add->setIcon(uiIcon(QStringLiteral("plus"),palette()));m_move->setIcon(uiIcon(QStringLiteral("move"),palette()));rebuild();}return result;
 }
 void FavoritesBar::closeEvent(QCloseEvent* e){if(!m_hostClosing)setUserVisible(false);e->accept();}
 }

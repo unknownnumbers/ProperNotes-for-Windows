@@ -432,6 +432,12 @@ void InkCanvas::setHighlighterStyle(const QColor& color, qreal widthPt)
 }
 void InkCanvas::setPressureSensitivity(qreal sensitivity) { if (std::isfinite(sensitivity)) m_pressureSensitivity = std::clamp(sensitivity, 0.0, 100.0); }
 void InkCanvas::setEraserRadius(qreal radius) { if (std::isfinite(radius)) m_eraserRadiusPt = std::clamp(radius, 1.0, 100.0); }
+void InkCanvas::setSelectionShape(SelectionShape shape)
+{
+    if (m_selectionShape == shape) return;
+    if (m_gesture == Gesture::Marquee) cancelActiveOperation();
+    m_selectionShape = shape;
+}
 void InkCanvas::setEditTextMarkups(bool enabled)
 {
     if (m_editTextMarkups == enabled) return;
@@ -645,9 +651,15 @@ void InkCanvas::paintEvent(QPaintEvent*)
     painter.restore();
     painter.setBrush(Qt::NoBrush);
     painter.setPen(QPen(QColor("#2674d9"), 1.3, Qt::DashLine));
-    if (m_gesture == Gesture::Marquee || m_gesture == Gesture::TextFrame)
+    const bool lasso = m_gesture == Gesture::Marquee && m_selectionShape == SelectionShape::Lasso;
+    if (lasso) {
+        painter.setBrush(QColor(38, 116, 217, 35));
+        painter.drawPath(pdfToWidget().map(lassoPath()));
+        painter.setBrush(Qt::NoBrush);
+    } else if (m_gesture == Gesture::Marquee || m_gesture == Gesture::TextFrame) {
         painter.drawRect(pdfToWidget().mapRect(QRectF(m_gestureStart, m_gestureEnd).normalized()));
-    if (!m_selection.isEmpty()) {
+    }
+    if (!m_selection.isEmpty() && (!lasso || m_extendLasso)) {
         const bool transformHandles = hasTransformSelection() && (m_gesture == Gesture::None ||
             m_gesture == Gesture::ScaleSelection || m_gesture == Gesture::RotateSelection);
         const QTransform transform = pdfToWidget();
@@ -1366,6 +1378,62 @@ QSet<QUuid> InkCanvas::objectsIn(const QRectF& rect) const
     return result;
 }
 
+QPainterPath InkCanvas::lassoPath() const
+{
+    QPainterPath path;
+    if (m_lassoPoints.isEmpty()) return path;
+    path.moveTo(m_lassoPoints.front());
+    for (qsizetype index = 1; index < m_lassoPoints.size(); ++index)
+        path.lineTo(m_lassoPoints[index]);
+    if (m_gestureEnd != m_lassoPoints.back()) path.lineTo(m_gestureEnd);
+    path.closeSubpath();
+    return path;
+}
+
+std::optional<QSet<QUuid>> InkCanvas::objectsInLasso(const QPainterPath& region) const
+{
+    QSet<QUuid> result;
+    const QRectF bounds = region.boundingRect();
+    // Budget actual outline geometry for boundaries that overlap. Contained
+    // objects can be selected from their bounds without testing every segment.
+    qsizetype budget = 80'000'000 / region.elementCount();
+    const auto touches = [&](const QPainterPath& outline) {
+        if (outline.isEmpty() || !bounds.intersects(outline.boundingRect())) return false;
+        budget -= outline.elementCount();
+        return budget >= 0 && region.intersects(outline);
+    };
+    for (const auto& stroke : m_annotations.strokes) {
+        const auto strokeBounds = inkStrokeBounds(stroke);
+        if (!bounds.intersects(strokeBounds)) continue;
+        if (region.contains(strokeBounds)) result.insert(stroke.id);
+        else {
+            if (stroke.points.size() > budget) return {};
+            if (touches(inkStrokeOutline(stroke))) result.insert(stroke.id);
+            if (budget < 0) return {};
+        }
+    }
+    for (const auto& shape : m_annotations.shapes) {
+        if (!bounds.intersects(shapeBounds(shape))) continue;
+        if (touches(shapeOutline(shape)) || touches(shapeFill(shape))) result.insert(shape.id);
+        if (budget < 0) return {};
+    }
+    for (const auto& text : m_annotations.textBoxes) {
+        if (!bounds.intersects(textBoxBounds(text))) continue;
+        QPainterPath outline;
+        outline.addRect(text.rect);
+        if (touches(textBoxRotation(text).map(outline))) result.insert(text.id);
+        if (budget < 0) return {};
+    }
+    if (m_editTextMarkups) {
+        for (const auto& markup : m_annotations.textMarkups) {
+            if (!bounds.intersects(textMarkupBounds(markup))) continue;
+            if (touches(textMarkupPath(markup))) result.insert(markup.id);
+            if (budget < 0) return {};
+        }
+    }
+    return result;
+}
+
 const TextBox* InkCanvas::selectedTextBoxForResize() const
 {
     if (!m_editingEnabled || m_tool != Tool::Select || m_selection.size() != 1) return nullptr;
@@ -1387,7 +1455,7 @@ int InkCanvas::textResizeCornerAt(const QPointF& point) const
 }
 
 void InkCanvas::pointerPress(const QPointF& position, const QPointF& global, qreal pressure,
-                             Source source, bool tailEraser, bool forcePan)
+                             Source source, Qt::KeyboardModifiers modifiers, bool tailEraser, bool forcePan)
 {
     if (m_editor) finishTextEdit(false);
     if (m_gesture != Gesture::None) return;
@@ -1396,6 +1464,8 @@ void InkCanvas::pointerPress(const QPointF& position, const QPointF& global, qre
     m_tailEraser = tailEraser;
     m_previousPanGlobal = global;
     const bool followsTool = source == Source::Pen || m_touchAndMouseAnnotate;
+    const bool extendLasso = m_tool == Tool::Select && m_selectionShape == SelectionShape::Lasso &&
+        modifiers.testFlag(Qt::ShiftModifier);
     if (m_tool == Tool::TextSelect && !forcePan && !tailEraser && (followsTool || !m_textReviewActive)) {
         setFocus(Qt::MouseFocusReason);
         beginTextSelection(position);
@@ -1407,7 +1477,7 @@ void InkCanvas::pointerPress(const QPointF& position, const QPointF& global, qre
         updateSelectionActions();
         return;
     }
-    if (followsTool && !tailEraser && beginSelectionTransform(position, source)) {
+    if (followsTool && !tailEraser && !extendLasso && beginSelectionTransform(position, source)) {
         setFocus(Qt::MouseFocusReason);
         updateCursor();
         updateSelectionActions();
@@ -1454,18 +1524,21 @@ void InkCanvas::pointerPress(const QPointF& position, const QPointF& global, qre
         m_focusId = shape.id;
     } else if (m_tool == Tool::Select) {
         m_resizeCorner = followsTool ? textResizeCornerAt(position) : -1;
+        const bool lasso = m_selectionShape == SelectionShape::Lasso;
+        m_extendLasso = extendLasso;
         const auto* text = selectedTextBoxForResize();
         const bool onSelection = text ? text->rect.contains(textBoxRotation(*text).inverted().map(m_gestureStart))
             : movableSelectionBounds(m_annotations).contains(m_gestureStart);
-        if (m_resizeCorner >= 0) {
+        if (m_resizeCorner >= 0 && !m_extendLasso) {
             m_gesture = Gesture::TextResize;
             m_focusId = *m_selection.cbegin();
-        } else if (onSelection) {
+        } else if (onSelection && !m_extendLasso) {
             m_gesture = Gesture::Move;
             m_focusId = firstMovableId();
         } else {
             m_gesture = Gesture::Marquee;
-            clearSelection();
+            if (lasso) m_lassoPoints.append(m_gestureStart);
+            else clearSelection();
         }
     } else if (m_tool == Tool::TextBox) {
         const QUuid hit = textAt(m_gestureStart);
@@ -1653,6 +1726,10 @@ void InkCanvas::pointerMove(const QPointF& position, const QPointF& global, qrea
         rebuildInkCache();
     } else if (m_gesture == Gesture::Marquee || m_gesture == Gesture::TextFrame) {
         m_gestureEnd = clampedPdfPoint(position);
+        if (m_gesture == Gesture::Marquee && m_selectionShape == SelectionShape::Lasso &&
+            m_lassoPoints.size() <= MaximumLassoPoints &&
+            QLineF(m_lassoPoints.back(), m_gestureEnd).length() >= 2 / (m_zoom * m_pageUserUnit))
+            m_lassoPoints.append(m_gestureEnd);
     }
     update();
 }
@@ -1709,6 +1786,8 @@ void InkCanvas::resetGesture()
     m_source = Source::None;
     m_tailEraser = false;
     m_resizeCorner = -1;
+    m_extendLasso = false;
+    m_lassoPoints.clear();
     m_pendingStroke = {};
     m_pendingShape.reset();
     m_transformPreview = {};
@@ -1833,12 +1912,28 @@ void InkCanvas::finishActiveOperation(FinishReason finishReason)
     }
     if (gesture == Gesture::Marquee && finishReason == FinishReason::NormalRelease) {
         const qreal slop = 3 / (m_zoom * m_pageUserUnit);
-        m_selection = objectsIn(frame.isEmpty() ? QRectF(m_gestureStart - QPointF(slop, slop), QSizeF(slop * 2, slop * 2)) : frame);
-        Q_EMIT selectionChanged();
-        if (hasSelectedTextMarkup()) {
-            const bool mixed = !movableSelectionBounds(m_annotations).isEmpty();
-            Q_EMIT activity(mixed ? QStringLiteral("拖动可移动未锁定的笔迹、形状和文字框。正文标记留在原文字上。")
-                : QStringLiteral("正文标记固定在原文字上。未锁定的标记可修改样式或删除。"));
+        const QRectF tapArea(m_gestureStart - QPointF(slop, slop), QSizeF(slop * 2, slop * 2));
+        std::optional<QSet<QUuid>> selected;
+        if (m_selectionShape == SelectionShape::Rectangle) {
+            selected = objectsIn(frame.isEmpty() ? tapArea : frame);
+        } else if (m_lassoPoints.size() <= MaximumLassoPoints) {
+            const auto region = lassoPath();
+            const auto extent = region.boundingRect();
+            if (extent.width() < slop && extent.height() < slop) selected = objectsIn(tapArea);
+            else if (extent.width() >= slop && extent.height() >= slop) selected = objectsInLasso(region);
+            else selected = m_selectionBeforeGesture;
+        }
+        if (!selected) {
+            Q_EMIT activity(QStringLiteral("套索选区过于复杂，已保留原选区。请缩小范围后再试。"));
+        } else {
+            if (m_extendLasso) selected->unite(m_selectionBeforeGesture);
+            m_selection = std::move(*selected);
+            Q_EMIT selectionChanged();
+            if (hasSelectedTextMarkup()) {
+                const bool mixed = !movableSelectionBounds(m_annotations).isEmpty();
+                Q_EMIT activity(mixed ? QStringLiteral("拖动可移动未锁定的笔迹、形状和文字框。正文标记留在原文字上。")
+                    : QStringLiteral("正文标记固定在原文字上。未锁定的标记可修改样式或删除。"));
+            }
         }
     }
     resetGesture();
@@ -2069,7 +2164,7 @@ void InkCanvas::tabletEvent(QTabletEvent* event)
         m_previousTouchCount = 0;
         m_touchNavigationOnly = false;
         if (event->button() == Qt::LeftButton || eraser)
-            pointerPress(event->position(), event->globalPosition(), pressure, Source::Pen, eraser);
+            pointerPress(event->position(), event->globalPosition(), pressure, Source::Pen, event->modifiers(), eraser);
     } else if (event->type() == QEvent::TabletMove) {
         if (m_source == Source::Pen) pointerMove(event->position(), event->globalPosition(), pressure, event->modifiers());
     } else if (event->type() == QEvent::TabletRelease) {
@@ -2091,7 +2186,7 @@ void InkCanvas::mousePressEvent(QMouseEvent* event)
     if (m_tabletActive || m_touchActive || event->source() != Qt::MouseEventNotSynthesized) return;
     m_hoverEraser = false;
     if (event->button() == Qt::MiddleButton || event->button() == Qt::LeftButton)
-        pointerPress(event->position(), event->globalPosition(), 0.6, Source::Mouse, false,
+        pointerPress(event->position(), event->globalPosition(), 0.6, Source::Mouse, event->modifiers(), false,
                      event->button() == Qt::MiddleButton);
 }
 
@@ -2212,12 +2307,12 @@ bool InkCanvas::event(QEvent* event)
                 m_touchSelectionAction = selectionActionAt(local);
                 m_touchSelectionStart = center;
             }
-            if (!m_touchSelectionAction) pointerPress(local, center, 0.6, Source::Touch, false, m_touchNavigationOnly);
+            if (!m_touchSelectionAction) pointerPress(local, center, 0.6, Source::Touch, touch->modifiers(), false, m_touchNavigationOnly);
         } else if (m_touchSelectionAction) {
             if (QLineF(m_touchSelectionStart, center).length() > QApplication::startDragDistance()) {
                 m_touchSelectionAction = nullptr;
                 m_touchNavigationOnly = true;
-                pointerPress(mapFromGlobal(center), center, 0.6, Source::Touch, false, true);
+                pointerPress(mapFromGlobal(center), center, 0.6, Source::Touch, touch->modifiers(), false, true);
             }
         } else if (m_source == Source::Touch) {
             pointerMove(mapFromGlobal(center), center, 0.6, touch->modifiers());

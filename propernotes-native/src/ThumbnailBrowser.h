@@ -8,6 +8,7 @@
 #include <QTimer>
 
 class QListView;
+class QPushButton;
 class QSlider;
 class QLabel;
 
@@ -20,7 +21,8 @@ class ThumbnailBrowser final : public QDialog {
     Q_OBJECT
 public:
     explicit ThumbnailBrowser(QWidget* parent = nullptr);
-    void setDocument(const QVector<PageGeometry>& pages, const QMap<int, PageAnnotations>& annotations, int currentPage);
+    void setDocument(const QVector<PageGeometry>& pages, const QMap<int, PageAnnotations>& annotations,
+                     int currentPage, bool canAppend);
     void openAtPage(int page);
     void setThumbnailWidth(int width);
     int thumbnailWidth() const { return m_thumbnailWidth; }
@@ -29,12 +31,14 @@ public:
 
 signals:
     void pageActivated(int page);
+    void appendPageRequested();
     void renderRequested(int page, qreal scale, quint64 requestId);
     void renderCancelled(quint64 requestId);
     void thumbnailWidthChanged(int width);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void changeEvent(QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
@@ -48,10 +52,12 @@ private:
     void cancelRequest();
     void trimCache();
     QSize cellSize() const;
+    int captionHeight() const;
     qreal rasterScaleFor(int page) const;
     QListView* m_list = nullptr;
     QSlider* m_slider = nullptr;
     QLabel* m_sizeLabel = nullptr;
+    QPushButton* m_append = nullptr;
     ThumbnailPageModel* m_model = nullptr;
     QVector<PageGeometry> m_pages;
     QMap<int, PageAnnotations> m_annotations;

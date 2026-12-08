@@ -28,6 +28,7 @@ class InkCanvas final : public QWidget {
 public:
     enum class Tool { Pen, ObjectEraser, Pan, Select, TextBox, TextSelect, Highlighter, Line, Arrow, Rectangle, Ellipse };
     enum class EraseMode { WholeStroke, PartialStroke };
+    enum class SelectionShape { Rectangle, Lasso };
     enum class FinishReason { ForcedCommit, NormalRelease };
     Q_ENUM(Tool)
     Q_ENUM(EraseMode)
@@ -52,6 +53,7 @@ public:
     void setEraserMode(EraseMode mode) { m_eraseMode = mode; }
     void setEraserRadius(qreal radiusPt);
     void setEditTextMarkups(bool enabled);
+    void setSelectionShape(SelectionShape shape);
     void setTouchAndMouseAnnotate(bool enabled);
     void setTextReviewActive(bool active);
     void setTextStyle(const QString& family, qreal sizePt, const QColor& color);
@@ -121,7 +123,7 @@ private:
     enum class Gesture { None, Ink, Shape, Erase, Pan, Marquee, Move, ScaleSelection, RotateSelection, TextFrame, TextResize, TextSelection };
     enum class Source { None, Pen, Mouse, Touch };
     void pointerPress(const QPointF& position, const QPointF& global, qreal pressure, Source source,
-                      bool tailEraser = false, bool forcePan = false);
+                      Qt::KeyboardModifiers modifiers, bool tailEraser = false, bool forcePan = false);
     void pointerMove(const QPointF& position, const QPointF& global, qreal pressure, Qt::KeyboardModifiers modifiers);
     void pointerRelease(const QPointF& position, qreal pressure, Qt::KeyboardModifiers modifiers);
     void addPoint(const QPointF& position, qreal pressure);
@@ -159,6 +161,8 @@ private:
     void finishSelectionTransform(FinishReason reason);
     QUuid textAt(const QPointF& pdfPoint) const;
     QSet<QUuid> objectsIn(const QRectF& pdfRect) const;
+    QPainterPath lassoPath() const;
+    std::optional<QSet<QUuid>> objectsInLasso(const QPainterPath& region) const;
     QRectF movableSelectionBounds(const PageAnnotations& annotations) const;
     QUuid firstMovableId() const;
     const TextBox* selectedTextBoxForResize() const;
@@ -170,11 +174,13 @@ private:
     qreal effectivePressure(qreal reported, bool nativePen) const;
 
     static constexpr int MaximumStrokePoints = 100000;
+    static constexpr int MaximumLassoPoints = 2048;
     int m_pageIndex = -1;
     Tool m_tool = Tool::Pen;
     Gesture m_gesture = Gesture::None;
     Source m_source = Source::None;
     EraseMode m_eraseMode = EraseMode::WholeStroke;
+    SelectionShape m_selectionShape = SelectionShape::Rectangle;
     QColor m_penColor = QColor("#202833");
     qreal m_penWidthPt = 2.5;
     qreal m_penOpacity = 1.0;
@@ -200,6 +206,7 @@ private:
     bool m_touchAndMouseAnnotate = false;
     bool m_textReviewActive = false;
     bool m_editTextMarkups = true;
+    bool m_extendLasso = false;
     bool m_tabletActive = false;
     bool m_touchActive = false;
     bool m_tailEraser = false;
@@ -213,6 +220,7 @@ private:
     QPointF m_hoverPosition;
     QPointF m_gestureStart;
     QPointF m_gestureEnd;
+    QVector<QPointF> m_lassoPoints;
     QPointF m_previousTouchGlobal;
     qreal m_previousTouchDistance = 0;
     int m_previousTouchCount = 0;

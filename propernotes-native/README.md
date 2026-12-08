@@ -9,7 +9,9 @@ Developed through human and AI collaboration. Some AI-assisted material has not 
 ## English (en)
 
 0.3.23 uses one navigation sidebar button for Outline, Pages and Annotations.
-Reopening the sidebar returns to its selected tab.
+The page sidebar and full-screen overview have visible add-page buttons. The
+overview leaves more room beneath its last page numbers. Annotation selection
+supports both rectangles and a freehand lasso.
 
 0.3.22 adds an editable PDF outline beside the Pages and Annotations tabs.
 Page thumbnails offer insertion, paper style and deletion. A plus button after
@@ -243,7 +245,7 @@ Original code is GPL-3.0-only; original explanatory documentation is CC BY-SA 4.
 
 ## Traditional Chinese (zh-TC)
 
-0.3.23 以一個圖示開啟或收起導航側欄，目錄、頁面與批注在側欄內切換。重新開啟時回到原先的分頁。
+0.3.23 以一個圖示開啟或收起導航側欄，目錄、頁面與批注在側欄內切換。頁面側欄與全螢幕預覽提供加頁按鈕，末列頁碼下方留有較多空間。批注支援矩形框選與自由套索。
 
 0.3.22 在側欄加入可編輯的 PDF 目錄，支援拖曳調整順序與層級。從頁面縮圖右鍵可插頁、改紙張、刪頁，末頁下方「＋」按預設紙張直接加頁。目錄、頁面和批注共用復原與重做。
 
@@ -332,7 +334,7 @@ Unicode 原文仍可編輯; 不打包字型, 缺字型時編輯覆蓋層可能�
 
 ## Simplified Chinese (zh-SC)
 
-0.3.23 用一个图标打开或收起导航侧栏，目录、页面和批注在侧栏内切换。重新打开时回到原先的标签。
+0.3.23 用一个图标打开或收起导航侧栏，目录、页面和批注在侧栏内切换。页面侧栏与全屏预览提供加页按钮，末排页码下方留有更多空间。批注支持矩形框选和自由套索。
 
 0.3.22 在侧栏加入可编辑的 PDF 目录，支持拖动调整顺序和层级。页面缩略图右键可插页、改纸张、删页，末页下方「＋」按默认纸张直接加页。目录、页面和批注共用撤销与重做。
 

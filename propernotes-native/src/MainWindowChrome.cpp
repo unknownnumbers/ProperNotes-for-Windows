@@ -60,6 +60,9 @@ void MainWindow::buildReaderChrome()
     m_favoritesBar->setDockHosts(m_view->viewport(),leftDock,rightDock,topDock,bottomDock);
     auto* edit = menuBar()->addMenu(QStringLiteral("编辑"));
     edit->addAction(m_undoAction); edit->addAction(m_redoAction); edit->addSeparator();
+    auto* selectionMode = edit->addMenu(QStringLiteral("批注选择方式"));
+    selectionMode->addAction(m_rectangleSelectAction);
+    selectionMode->addAction(m_lassoSelectAction);
     edit->addAction(m_cutObjectsAction); edit->addAction(m_copyObjectsAction); edit->addAction(m_pasteObjectsAction);
     edit->addSeparator(); edit->addAction(m_review->select); edit->addAction(m_review->copy); edit->addAction(m_review->find);
     addAction(m_review->find);

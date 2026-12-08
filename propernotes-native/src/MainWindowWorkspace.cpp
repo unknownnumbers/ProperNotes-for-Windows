@@ -103,11 +103,13 @@ void MainWindow::buildWorkspaceUi() {
     pageMenu->addAction(m_paperStyleAction);
     connect(m_favoritesBar,&FavoritesBar::activated,this,&MainWindow::applyFavorite);
     connect(m_favoritesBar,&FavoritesBar::fixedToolRequested,this,[this](InkCanvas::Tool tool){chooseTool(tool);});
-    connect(m_favoritesBar,&FavoritesBar::selectionOptionsRequested,this,[this]{
+    connect(m_favoritesBar,&FavoritesBar::selectionOptionsRequested,this,[this](const QPoint& position){
         QMenu options(this);
+        options.addAction(m_rectangleSelectAction); options.addAction(m_lassoSelectAction);
+        options.addSeparator();
         options.addAction(m_editTextMarkupsAction);
         options.addSeparator(); options.addAction(m_cutObjectsAction); options.addAction(m_copyObjectsAction); options.addAction(m_pasteObjectsAction);
-        options.exec(m_favoritesBar->mapToGlobal(QPoint(-180,90)));
+        options.exec(position);
     });
     connect(m_favoritesBar,&FavoritesBar::addCurrentRequested,this,&MainWindow::addCurrentFavorite);
     connect(m_favoritesBar,&FavoritesBar::favoritesEdited,this,[this](const QVector<FavoriteTool>& favorites){auto values=m_preferences;values.favorites=favorites;persistPreferences(values);});
@@ -150,7 +152,7 @@ void MainWindow::clearActiveDocument() {
     m_path.clear();m_readOnlyReason.clear();m_backupWarning.clear();m_geometry.clear();
     m_pageAnnotations.clear();m_savedAnnotations.clear();m_editUndo.clear();m_editRedo.clear();m_historyBytes=0;
     m_paperStyles.clear();m_outline.clear();m_outlineEditable=false;m_outlinePane->clearOutline();
-    m_structureRevision={};m_savedStructureRevision={};m_appendPage.clear();
+    m_structureRevision={};m_savedStructureRevision={};
     m_viewHistory.clear();m_viewHistoryIndex=-1;m_lastViewReason.clear();
     m_pageCount=0;m_currentPage=-1;m_targetPage=-1;m_dirty=false;m_readOnly=false;
     m_contentRevision=0;m_backedUpRevision=0;m_sidebarReady.clear();m_sidebarIcons.clear();

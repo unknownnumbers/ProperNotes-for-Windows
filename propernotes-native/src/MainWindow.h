@@ -218,6 +218,8 @@ private:
     QAction* m_forwardAction = nullptr;
     QAction* m_overviewAction = nullptr;
     QAction* m_selectAction = nullptr;
+    QAction* m_rectangleSelectAction = nullptr;
+    QAction* m_lassoSelectAction = nullptr;
     QAction* m_cutObjectsAction = nullptr;
     QAction* m_copyObjectsAction = nullptr;
     QAction* m_pasteObjectsAction = nullptr;

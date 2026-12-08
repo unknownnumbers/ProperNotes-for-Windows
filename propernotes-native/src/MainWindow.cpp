@@ -232,6 +232,7 @@ void MainWindow::applyPreferences(const AppPreferenceValues& values)
         ? InkCanvas::EraseMode::PartialStroke : InkCanvas::EraseMode::WholeStroke);
     m_view->setEraserRadius(effective.tools.eraserRadiusPt);
     m_view->setEditTextMarkups(values.editTextMarkups);
+    m_view->setSelectionShape(values.lassoSelection ? InkCanvas::SelectionShape::Lasso : InkCanvas::SelectionShape::Rectangle);
     m_view->setInputFollowsTool(values.tools.inputFollowsTool);
     QColor textColor = effective.penColor;
     textColor.setAlphaF(effective.tools.opacity);
@@ -726,7 +727,10 @@ void MainWindow::updateUi()
     const bool structureEditable = canEditStructure();
     m_insertPaperAction->setEnabled(structureEditable);
     m_paperStyleAction->setEnabled(structureEditable);
-    if (m_appendPage) m_appendPage->setEnabled(structureEditable);
+    if (m_appendPage) {
+        m_appendPage->setVisible(document);
+        m_appendPage->setEnabled(structureEditable);
+    }
     m_outlinePane->setEnabled(ready);
     m_outlinePane->setWritable(structureEditable && m_outlineEditable);
     m_saveAction->setEnabled(editable && filesReady && (m_dirty || textEditing));
@@ -746,6 +750,8 @@ void MainWindow::updateUi()
         widget->setEnabled(preferencesReady);
     m_followAction->setEnabled(preferencesReady);
     m_editTextMarkupsAction->setEnabled(preferencesReady);
+    for (auto* action : {m_rectangleSelectAction, m_lassoSelectAction})
+        action->setEnabled(editable && preferencesReady && !m_thumbnailBrowser && !m_settingsDialog);
     m_layout->setEnabled(preferencesReady && ready);
     m_undoAction->setEnabled(editable && !textEditing && !m_editUndo.isEmpty() &&
                             (!m_editUndo.back().structure || structureEditable));

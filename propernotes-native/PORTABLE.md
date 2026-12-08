@@ -14,10 +14,15 @@ an entry to change order, onto it to make a child, or onto empty space to move
 it to the top level.
 
 Right-click a page thumbnail to insert before or after it, change its paper
-style, or delete it. The plus button after the last thumbnail appends a page.
+style, or delete it. Use the add-page button below the sidebar or full-screen
+thumbnails to append a page.
 Quick insert uses the default paper style from Settings → Reading and Session
 and copies the adjacent page size when supported. Outline and page edits use
 Ctrl+Z and Ctrl+Y alongside annotations. Save to write the changes into the PDF.
+
+In the favorites bar, right-click Select/Move or click its ellipsis to choose
+Rectangle or Lasso. You can also switch under Edit → Annotation Selection.
+Drag a freehand loop to select annotations that are inside it or touch it.
 
 ### Blank PDFs and paper styles
 
@@ -323,7 +328,9 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 用左側的導航側欄圖示開啟或收起側欄，在「目錄」「頁面」「批注」間切換。目錄可為目前頁新增標題，點擊跳頁，右鍵重新命名或刪除。拖曳到項目上方或下方調序，拖至項目上成為子項，拖到空白處移至最上層。
 
-頁面縮圖右鍵可在前後插頁、改紙張或刪頁，末頁下方「＋」可直接加頁。快速插頁採用「設定 → 閱讀與會話 → 插入空白頁的預設紙張」。可用 Ctrl+Z／Ctrl+Y 復原或重做目錄、頁面與批注修改，再儲存到 PDF。
+頁面縮圖右鍵可在前後插頁、改紙張或刪頁，側欄和全螢幕縮圖下方的加頁按鈕可直接加頁。快速插頁採用「設定 → 閱讀與會話 → 插入空白頁的預設紙張」。可用 Ctrl+Z／Ctrl+Y 復原或重做目錄、頁面與批注修改，再儲存到 PDF。
+
+在收藏列右鍵點擊「選取／移動」，或點選它的「⋯」，可切換矩形與套索。沿批注畫一圈，圈內或碰到圈邊的批注會被選取。
 
 ### 空白 PDF 與紙張樣式
 
@@ -443,7 +450,9 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 
 用左侧的导航侧栏图标打开或收起侧栏，在「目录」「页面」「批注」间切换。目录可为当前页添加标题，点击跳页，右键重命名或删除。拖到条目上方或下方可调整顺序，拖到条目上成为子项，拖到空白区域移到顶层。
 
-右键页面缩略图可在前后插页、修改纸张样式或删除。末页下方「＋」可直接加页。快捷插页使用「设置 → 阅读与会话 → 插入空白页的默认纸张」，尺寸沿用相邻页，超出支持范围时使用 A4。用 Ctrl+Z／Ctrl+Y 撤销或重做目录、页面和批注修改，保存后写入 PDF。
+右键页面缩略图可在前后插页、修改纸张样式或删除。侧栏和全屏缩略图下方的加页按钮可直接追加。快捷插页使用「设置 → 阅读与会话 → 插入空白页的默认纸张」，尺寸沿用相邻页，超出支持范围时使用 A4。用 Ctrl+Z／Ctrl+Y 撤销或重做目录、页面和批注修改，保存后写入 PDF。
+
+右键收藏栏上的选择工具，或点它的「···」，可切换矩形框选和套索圈选，也可以从「编辑 → 批注选择方式」切换。沿想选的批注画一圈，圈内或碰到圈边的批注会被选中。按住 Shift 可追加到已有选区。
 
 ### 空白 PDF 与纸张样式
 

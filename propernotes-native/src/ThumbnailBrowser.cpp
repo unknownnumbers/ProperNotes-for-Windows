@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ThumbnailBrowser.h"
+#include "ToolIcon.h"
 
 #include <QAbstractListModel>
 #include <QHideEvent>
@@ -25,7 +26,7 @@ namespace propernotes {
 namespace {
 constexpr qint64 ThumbnailCacheBytes = 24LL * 1024 * 1024;
 constexpr int MaximumThumbnails = 1024;
-constexpr int LastRowBottomGap = 16;
+constexpr int LastRowBottomGap = 36;
 
 class ThumbnailListView final : public QListView {
 public:
@@ -39,10 +40,9 @@ protected:
         QListView::updateGeometries();
         // The laid-out content includes the caption in every grid cell.
         // Leave clearance under the final caption when the grid scrolls.
-        const int overflow = contentsSize().height() - viewport()->height();
-        if (overflow <= 0 || !model() || model()->rowCount() <= 0) return;
-        const int maximum = int(std::min<qint64>(qint64(overflow) + LastRowBottomGap,
-            std::numeric_limits<int>::max()));
+        if (!model() || model()->rowCount() <= 0) return;
+        const qint64 overflow = qint64(contentsSize().height()) + LastRowBottomGap - viewport()->height();
+        const int maximum = int(std::clamp<qint64>(overflow, 0, std::numeric_limits<int>::max()));
         scroll->setMaximum(maximum);
         scroll->setValue(previous);
     }
@@ -98,7 +98,8 @@ public:
             painter->setBrush(option.palette.highlight().color().lighter(180));
             painter->drawRoundedRect(cell, 6, 6);
         }
-        const QRectF available = cell.adjusted(8, 8, -8, -32);
+        const int caption = m_browser->captionHeight();
+        const QRectF available = cell.adjusted(8, 8, -8, -(caption + 8));
         const QSizeF points = m_browser->m_pages[page].displaySize;
         const qreal ratio = std::min(available.width() / std::max(qreal(1), points.width()),
                                     available.height() / std::max(qreal(1), points.height()));
@@ -135,7 +136,7 @@ public:
                 m_browser->m_failed.contains(page) ? QStringLiteral("Unavailable") : QStringLiteral("..."));
         }
         painter->setPen(option.palette.text().color());
-        painter->drawText(QRectF(cell.left(), cell.bottom() - 28, cell.width(), 24), Qt::AlignCenter,
+        painter->drawText(QRectF(cell.left(), cell.bottom() - caption - 4, cell.width(), caption), Qt::AlignCenter,
                           QStringLiteral("%1").arg(page + 1));
         painter->restore();
     }
@@ -184,11 +185,25 @@ ThumbnailBrowser::ThumbnailBrowser(QWidget* parent) : QDialog(parent)
     m_list->viewport()->installEventFilter(this);
     QScroller::grabGesture(m_list->viewport(), QScroller::TouchGesture);
     layout->addWidget(m_list, 1);
+    auto* footer = new QHBoxLayout;
+    footer->addStretch();
+    m_append = new QPushButton(uiIcon(QStringLiteral("plus"), palette()), QStringLiteral("添加空白页"), this);
+    m_append->setIconSize(QSize(20, 20));
+    m_append->setAutoDefault(false);
+    m_append->setMinimumHeight(44);
+    m_append->setToolTip(QStringLiteral("在文档末尾插入空白页"));
+    m_append->setEnabled(false);
+    footer->addWidget(m_append);
+    layout->addLayout(footer);
     m_refreshTimer.setSingleShot(true);
     m_refreshTimer.setInterval(25);
     connect(&m_refreshTimer, &QTimer::timeout, this, &ThumbnailBrowser::refreshVisible);
     connect(m_slider, &QSlider::valueChanged, this, &ThumbnailBrowser::setThumbnailWidth);
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
+    connect(m_append, &QPushButton::clicked, this, [this] {
+        Q_EMIT appendPageRequested();
+        accept();
+    });
     connect(m_list->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { m_refreshTimer.start(); });
     connect(m_list, &QListView::clicked, this, [this](const QModelIndex& index) {
         if (index.isValid()) {
@@ -205,15 +220,20 @@ ThumbnailBrowser::ThumbnailBrowser(QWidget* parent) : QDialog(parent)
 }
 
 QSize ThumbnailBrowser::cellSize() const
-{ return {m_thumbnailWidth + 32, int(std::ceil(m_thumbnailWidth * 1.42)) + 60}; }
+{ return {m_thumbnailWidth + 32, int(std::ceil(m_thumbnailWidth * 1.42)) + 36 + captionHeight()}; }
 
-void ThumbnailBrowser::setDocument(const QVector<PageGeometry>& pages, const QMap<int, PageAnnotations>& annotations, int currentPage)
+int ThumbnailBrowser::captionHeight() const
+{ return std::max(26, fontMetrics().height() + 8); }
+
+void ThumbnailBrowser::setDocument(const QVector<PageGeometry>& pages, const QMap<int, PageAnnotations>& annotations,
+                                   int currentPage, bool canAppend)
 {
     cancelRequest();
     m_cache.clear();
     m_failed.clear();
     m_wanted.clear();
     m_model->replacePages(pages, annotations);
+    m_append->setEnabled(canAppend && !pages.isEmpty());
     if (currentPage >= 0 && currentPage < pages.size())
         m_list->setCurrentIndex(m_model->index(currentPage, 0));
     m_refreshTimer.start(0);
@@ -418,6 +438,17 @@ bool ThumbnailBrowser::eventFilter(QObject* watched, QEvent* event)
         }
     }
     return QDialog::eventFilter(watched, event);
+}
+
+void ThumbnailBrowser::changeEvent(QEvent* event)
+{
+    QDialog::changeEvent(event);
+    if (m_list && (event->type() == QEvent::FontChange || event->type() == QEvent::ApplicationFontChange)) {
+        m_list->setGridSize(cellSize());
+        m_refreshTimer.start(0);
+    }
+    if (m_append && (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange))
+        m_append->setIcon(uiIcon(QStringLiteral("plus"), palette()));
 }
 
 void ThumbnailBrowser::resizeEvent(QResizeEvent* event)

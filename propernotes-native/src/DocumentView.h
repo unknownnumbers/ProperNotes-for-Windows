@@ -61,6 +61,7 @@ public:
     void deliverRenderFailure(int page, quint64 requestId, const QString& error);
 
     void setTool(InkCanvas::Tool tool);
+    void setSelectionShape(InkCanvas::SelectionShape shape);
     void setPenColor(const QColor& color);
     void setPenWidth(qreal width);
     void setPenOpacity(qreal opacity);
@@ -184,6 +185,7 @@ private:
     LayoutMode m_layout = LayoutMode::SingleContinuous;
     ZoomMode m_zoomMode = ZoomMode::FitWidth;
     InkCanvas::Tool m_tool = InkCanvas::Tool::Pen;
+    InkCanvas::SelectionShape m_selectionShape = InkCanvas::SelectionShape::Rectangle;
     InkCanvas::EraseMode m_eraserMode = InkCanvas::EraseMode::WholeStroke;
     QColor m_penColor = QColor("#202833");
     qreal m_penWidth = 2.5;

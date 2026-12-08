@@ -33,6 +33,7 @@ public:
     void setActiveFavoriteId(const QUuid& id);
     void setWritable(bool writable);
     void setActivationEnabled(bool enabled);
+    void setLassoSelection(bool lasso);
     void setPinned(bool pinned);
     bool isPinned() const { return m_preferences.pinned; }
     FavoritesBarPreferences snapshotPreferences() const { return currentLayout(); }
@@ -42,7 +43,7 @@ public:
 signals:
     void activated(const propernotes::FavoriteTool& favorite);
     void fixedToolRequested(propernotes::InkCanvas::Tool tool);
-    void selectionOptionsRequested();
+    void selectionOptionsRequested(const QPoint& globalPosition);
     void addCurrentRequested();
     void favoritesEdited(const QVector<propernotes::FavoriteTool>& favorites);
     void barPreferencesEdited(const propernotes::FavoritesBarPreferences& preferences);
@@ -119,6 +120,7 @@ private:
     bool m_hostClosing = false;
     bool m_writable = false;
     bool m_activationEnabled = true;
+    bool m_lassoSelection = false;
     bool m_floating = true;
     bool m_horizontal = false;
     QString m_side = QStringLiteral("right");

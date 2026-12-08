@@ -29,6 +29,7 @@ struct AppPreferenceValues {
     qreal penWidthPt = 2.5;
     ToolPreferences tools;
     bool editTextMarkups = true;
+    bool lassoSelection = false;
     PaperStyle defaultPaperStyle = PaperStyle::Blank;
     QVector<FavoriteTool> favorites = defaultFavoriteTools();
     FavoritesBarPreferences favoritesBar;

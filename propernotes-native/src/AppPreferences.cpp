@@ -20,7 +20,7 @@ namespace propernotes {
 namespace {
 constexpr qint64 MaximumSettingsBytes = 256 * 1024;
 constexpr int MaximumRoots = 32;
-constexpr int SettingsSchemaVersion = 15;
+constexpr int SettingsSchemaVersion = 16;
 
 bool fail(QString* error, const QString& message)
 {
@@ -185,6 +185,7 @@ bool AppPreferences::load()
     if (schemaVersion >= 14) rootKeys.append(QStringLiteral("controlsHideDelay"));
     else if (schemaVersion >= 10) rootKeys.append(QStringLiteral("controlsHideDelaySeconds"));
     if (schemaVersion >= 15) rootKeys.append(QStringLiteral("defaultPaperStyle"));
+    if (schemaVersion >= 16) rootKeys.append(QStringLiteral("lassoSelection"));
     if (!exactKeys(root, rootKeys))
         return fail(&m_error, QStringLiteral("设置文件含未知字段；未覆盖原文件。"));
     const QJsonObject backup = root.value(QStringLiteral("backup")).toObject();
@@ -196,6 +197,12 @@ bool AppPreferences::load()
         !backup.value(QStringLiteral("directory")).isString() || !backup.value(QStringLiteral("knownDirectories")).isArray())
         return fail(&m_error, QStringLiteral("设置字段类型或范围无效；未覆盖原文件。"));
     AppPreferenceValues candidate;
+    if (schemaVersion >= 16) {
+        const auto lasso = root.value(QStringLiteral("lassoSelection"));
+        if (!lasso.isBool())
+            return fail(&m_error, QStringLiteral("选择方式设置无效，原设置文件保留。"));
+        candidate.lassoSelection = lasso.toBool();
+    }
     if (schemaVersion >= 15) {
         const auto style = root.value(QStringLiteral("defaultPaperStyle"));
         if (!integer(style, int(PaperStyle::Blank), int(PaperStyle::Vertical)))
@@ -316,6 +323,7 @@ bool AppPreferences::save(const AppPreferenceValues& requested)
                            {QStringLiteral("penColor"), candidate.penColor.name(QColor::HexRgb)}, {QStringLiteral("penWidthPt"), candidate.penWidthPt},
                            {QStringLiteral("backup"), backup}, {QStringLiteral("tools"), toolPreferencesJson(candidate.tools)},
                            {QStringLiteral("editTextMarkups"), candidate.editTextMarkups},
+                           {QStringLiteral("lassoSelection"), candidate.lassoSelection},
                            {QStringLiteral("defaultPaperStyle"), int(candidate.defaultPaperStyle)},
                            {QStringLiteral("controlsHideDelay"), controlsHideDelay},
                            {QStringLiteral("favorites"),favoriteToolsJson(candidate.favorites)},

@@ -10,7 +10,6 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFontComboBox>
-#include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
 #include <QListWidget>
@@ -34,27 +33,9 @@ namespace propernotes {
 void MainWindow::populateSidebarPages()
 {
     const QSignalBlocker blocked(m_pages);
-    m_appendPage.clear();
     m_pages->clear();
     for (int page = 0; page < m_pageCount; ++page)
         m_pages->addItem(new QListWidgetItem(m_sidebarPlaceholder, QStringLiteral("第 %1 页").arg(page + 1)));
-    if (m_pageCount < 1 || m_readOnly) return;
-    auto* item = new QListWidgetItem(m_pages);
-    item->setFlags(Qt::ItemIsEnabled);
-    item->setSizeHint(QSize(0, 54));
-    auto* row = new QWidget(m_pages);
-    auto* layout = new QHBoxLayout(row);
-    layout->setContentsMargins(0, 4, 0, 4);
-    auto* append = new QToolButton(row);
-    configureReaderIconButton(append);
-    append->setIcon(uiIcon(QStringLiteral("plus"), palette()));
-    append->setToolTip(QStringLiteral("在文档末尾插入空白页"));
-    append->setAccessibleName(append->toolTip());
-    append->setEnabled(canEditStructure());
-    connect(append, &QToolButton::clicked, this, [this] { insertPaperPage(m_pageCount, m_pageCount - 1); });
-    layout->addWidget(append, 0, Qt::AlignCenter);
-    m_pages->setItemWidget(item, row);
-    m_appendPage = append;
 }
 
 void MainWindow::syncStrokeStyleControls(const ToolPreferences& tools, qreal penWidth)
@@ -144,6 +125,21 @@ void MainWindow::buildUi() {
     m_highlighterAction->setToolTip(QStringLiteral("直接在 PDF 页面上划线，扫描页也可用。"));
     m_eraserAction=addTool(QStringLiteral("橡皮"),InkCanvas::Tool::ObjectEraser);
     m_selectAction=addTool(QStringLiteral("框选 / 移动"),InkCanvas::Tool::Select);
+    auto* selectionShapes = new QActionGroup(this);
+    const auto addSelectionShape = [this, selectionShapes](const QString& name, bool lasso) {
+        auto* action = new QAction(name, selectionShapes);
+        action->setCheckable(true);
+        connect(action, &QAction::triggered, this, [this, lasso] {
+            chooseTool(InkCanvas::Tool::Select);
+            if (lasso == m_preferences.lassoSelection) return;
+            auto preferences = m_preferences;
+            preferences.lassoSelection = lasso;
+            persistPreferences(preferences);
+        });
+        return action;
+    };
+    m_rectangleSelectAction = addSelectionShape(QStringLiteral("矩形框选"), false);
+    m_lassoSelectAction = addSelectionShape(QStringLiteral("套索圈选"), true);
     m_pasteObjectsAction = tools->addAction(QStringLiteral("粘贴批注"));
     m_pasteObjectsAction->setShortcut(QKeySequence::Paste);
     m_pasteObjectsAction->setToolTip(QStringLiteral("将本 PDF 中剪切或复制的笔迹、文字框和形状粘贴到当前页（Ctrl+V）"));
@@ -316,13 +312,31 @@ void MainWindow::buildUi() {
     auto* nav = new QVBoxLayout(m_navigation);
     nav->setContentsMargins(0, 0, 0, 0);
     m_navigationTabs = new QTabWidget;
-    m_pages = new QListWidget;
+    auto* pagePane = new QWidget;
+    auto* pageLayout = new QVBoxLayout(pagePane);
+    pageLayout->setContentsMargins(0, 0, 0, 4);
+    pageLayout->setSpacing(4);
+    m_pages = new QListWidget(pagePane);
     m_pages->setIconSize(QSize(120, 170));
+    m_pages->setUniformItemSizes(true);
     m_pages->setContextMenuPolicy(Qt::CustomContextMenu);
+    pageLayout->addWidget(m_pages, 1);
+    auto* append = new QToolButton(pagePane);
+    append->setText(QStringLiteral("空白页"));
+    append->setToolTip(QStringLiteral("在文档末尾插入空白页"));
+    append->setAccessibleName(append->toolTip());
+    append->setIconSize(QSize(20, 20));
+    append->setIcon(uiIcon(QStringLiteral("plus"), palette()));
+    append->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    append->setMinimumHeight(44);
+    append->hide();
+    pageLayout->addWidget(append, 0, Qt::AlignHCenter);
+    connect(append, &QToolButton::clicked, this, [this] { insertPaperPage(m_pageCount, m_pageCount - 1); });
+    m_appendPage = append;
     m_outlinePane = new OutlinePane;
     m_annotationList = new AnnotationListPane;
     m_navigationTabs->addTab(m_outlinePane, QStringLiteral("目录"));
-    m_navigationTabs->addTab(m_pages, QStringLiteral("页面"));
+    m_navigationTabs->addTab(pagePane, QStringLiteral("页面"));
     m_navigationTabs->addTab(m_annotationList, QStringLiteral("批注"));
     m_navigationTabs->setCurrentIndex(PagesTab);
     connect(m_outlinePane, &OutlinePane::addRequested, this, &MainWindow::addOutlineEntry);

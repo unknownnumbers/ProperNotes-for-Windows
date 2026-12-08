@@ -8,7 +8,7 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
-0.3.23 places the outline, page thumbnails and annotations behind one navigation sidebar button. 原生 0.3.23 可透過同一個導覽側欄按鈕開啟目錄、頁面縮圖及批注。原生 0.3.23 可通过同一个导航侧栏按钮打开目录、页面缩略图和批注。
+0.3.23 combines sidebar navigation, exposes add-page buttons below both thumbnail views, leaves more room below the final page numbers and adds lasso selection. 原生 0.3.23 合併導覽側欄入口，兩種縮圖檢視均可加頁，末列頁碼下方留有更多空間，並提供套索選取。原生 0.3.23 合并导航侧栏入口，两种缩略图视图均可加页，末排页码下方留有更多空间，并提供套索圈选。
 
 0.3.22 adds an editable PDF outline, undoable outline and page edits, and quick insertion from the page thumbnails with a configurable paper style. 原生 0.3.22 新增可編輯的 PDF 目錄、可復原的目錄與頁面操作，以及可設定預設紙張樣式的縮圖快速插頁。原生 0.3.22 新增可编辑的 PDF 目录、可撤销的目录与页面操作，以及可设置默认纸张样式的缩略图快速插页。
 

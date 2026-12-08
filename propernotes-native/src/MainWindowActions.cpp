@@ -538,6 +538,10 @@ void MainWindow::updateToolUi()
     m_highlighterAction->setChecked(m_tool == InkCanvas::Tool::Highlighter);
     m_eraserAction->setChecked(m_tool == InkCanvas::Tool::ObjectEraser);
     m_selectAction->setChecked(m_tool == InkCanvas::Tool::Select);
+    m_selectAction->setText(m_preferences.lassoSelection ? QStringLiteral("套索／移动") : QStringLiteral("框选／移动"));
+    m_rectangleSelectAction->setChecked(!m_preferences.lassoSelection);
+    m_lassoSelectAction->setChecked(m_preferences.lassoSelection);
+    if (m_favoritesBar) m_favoritesBar->setLassoSelection(m_preferences.lassoSelection);
     m_textAction->setChecked(m_tool == InkCanvas::Tool::TextBox);
     m_panAction->setChecked(m_tool == InkCanvas::Tool::Pan);
     const auto shape = InkCanvas::shapeKind(m_tool);
@@ -745,14 +749,17 @@ void MainWindow::openPageOverview()
     if (m_fileBusy || m_backupBusy || m_preferencesBusy || m_thumbnailBrowser || m_pageCount < 1) return;
     m_view->finishGesture();
     const auto reading = m_view->captureViewState();
+    const bool canAppend = canEditStructure();
     m_view->setRenderingSuspended(true);
     m_backupTimer->stop(); m_sidebarPreviewTimer->stop();
     cancelSidebarPreviewRequest();
     ThumbnailBrowser browser(this); m_thumbnailBrowser = &browser;
-    browser.setDocument(m_geometry, m_pageAnnotations, m_currentPage);
+    browser.setDocument(m_geometry, m_pageAnnotations, m_currentPage, canAppend);
     browser.setThumbnailWidth(m_preferences.tools.thumbnailSize);
     int target = -1;
+    bool append = false;
     connect(&browser, &ThumbnailBrowser::pageActivated, &browser, [&target](int page) { target = page; });
+    connect(&browser, &ThumbnailBrowser::appendPageRequested, &browser, [&append] { append = true; });
     connect(&browser, &ThumbnailBrowser::renderRequested, this, [this](int page, qreal scale, quint64 id) { requestPageRender(page, scale, id, 1); });
     connect(&browser, &ThumbnailBrowser::renderCancelled, this, [this](quint64 id) { cancelPageRender(id, 1); });
     browser.openAtPage(m_currentPage);
@@ -760,7 +767,8 @@ void MainWindow::openPageOverview()
     const int thumbnailSize = browser.thumbnailWidth();
     m_thumbnailBrowser.clear();
     m_view->setRenderingSuspended(false);
-    if (target >= 0) goToPage(target);
+    if (append) insertPaperPage(m_pageCount, m_pageCount - 1);
+    else if (target >= 0) goToPage(target);
     else { m_restoringView = true; m_view->restoreViewState(reading); m_restoringView = false; }
     if (thumbnailSize != m_preferences.tools.thumbnailSize && m_preferencesWritable) {
         auto values = m_preferences; values.tools.thumbnailSize = thumbnailSize; persistPreferences(values);

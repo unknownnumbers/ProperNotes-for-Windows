@@ -508,6 +508,7 @@ void DocumentView::goToPage(int page)
 void DocumentView::configureCanvas(InkCanvas* canvas)
 {
     canvas->setTool(m_tool);
+    canvas->setSelectionShape(m_selectionShape);
     canvas->setPenColor(m_penColor);
     canvas->setPenWidth(m_penWidth);
     canvas->setPenOpacity(m_penOpacity);
@@ -1130,6 +1131,7 @@ void DocumentView::setTool(InkCanvas::Tool tool)
 
 #define PROPERNOTES_CANVAS_OPTION(method, member, type, setter) \
 void DocumentView::method(type value) { member = value; for (auto* canvas : std::as_const(m_canvases)) canvas->setter(value); }
+PROPERNOTES_CANVAS_OPTION(setSelectionShape, m_selectionShape, InkCanvas::SelectionShape, setSelectionShape)
 PROPERNOTES_CANVAS_OPTION(setPenColor, m_penColor, const QColor&, setPenColor)
 PROPERNOTES_CANVAS_OPTION(setPenWidth, m_penWidth, qreal, setPenWidth)
 PROPERNOTES_CANVAS_OPTION(setPenOpacity, m_penOpacity, qreal, setPenOpacity)
