@@ -7,71 +7,92 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QMenu>
-#include <QMouseEvent>
 #include <QScopedValueRollback>
 #include <QToolButton>
 #include <algorithm>
 
 namespace propernotes {
 ReadingControls::ReadingControls(QWidget* viewport, const QList<QAction*>& history,
+                                 const QList<QAction*>& edits,
                                  QAction* zoomOut, QAction* zoomIn, QMenu* viewMenu, QObject* parent)
     : QObject(parent), m_viewport(viewport), m_viewMenu(viewMenu)
 {
-    for (int side = 0; side < 2; ++side) {
-        m_panels[side] = new QFrame(viewport);
-        m_panels[side]->setObjectName(QStringLiteral("readingHud"));
-        m_panels[side]->setAutoFillBackground(true);
-        m_panels[side]->setAttribute(Qt::WA_AcceptTouchEvents);
-        auto* row = new QHBoxLayout(m_panels[side]);
+    const QString labels[GroupCount]{QStringLiteral("视角返回与前进"), QStringLiteral("撤销与重做"),
+        QStringLiteral("缩放与视图")};
+    for (int group = 0; group < GroupCount; ++group) {
+        m_panels[group] = new QFrame(viewport);
+        m_panels[group]->setObjectName(QStringLiteral("readingHud"));
+        m_panels[group]->setAutoFillBackground(true);
+        m_panels[group]->setAttribute(Qt::WA_AcceptTouchEvents);
+        auto* row = new QHBoxLayout(m_panels[group]);
         row->setContentsMargins(5, 5, 5, 5); row->setSpacing(2);
-        m_reveal[side] = new QToolButton(viewport);
-        configureReaderIconButton(m_reveal[side]);
-        m_reveal[side]->setToolTip(side == 0 ? QStringLiteral("视角历史与撤销重做") : QStringLiteral("缩放与视图"));
-        m_reveal[side]->setAccessibleName(m_reveal[side]->toolTip());
-        connect(m_reveal[side], &QToolButton::clicked, this, [this, side] {
-            const bool keyboardFocus = m_reveal[side]->hasFocus();
-            reveal(side);
-            if (keyboardFocus) for (auto* button : m_panels[side]->findChildren<QToolButton*>()) {
+        m_reveal[group] = new QToolButton(viewport);
+        configureReaderIconButton(m_reveal[group]);
+        m_reveal[group]->setFocusPolicy(Qt::TabFocus);
+        m_reveal[group]->setToolTip(labels[group]);
+        m_reveal[group]->setAccessibleName(labels[group]);
+        connect(m_reveal[group], &QToolButton::clicked, this, [this, group] {
+            const bool keyboardFocus = m_reveal[group]->hasFocus();
+            reveal(group);
+            if (keyboardFocus) for (auto* button : m_panels[group]->findChildren<QToolButton*>()) {
                 if (button->isEnabled()) {button->setFocus(Qt::TabFocusReason);break;}
             }
         });
-        m_timers[side].setSingleShot(true);
-        connect(&m_timers[side], &QTimer::timeout, this, [this, side] {
-            if (held(side)) { schedule(side); return; }
-            m_panels[side]->hide(); m_reveal[side]->show();
+        m_timers[group].setSingleShot(true);
+        m_timers[group].setTimerType(Qt::PreciseTimer);
+        connect(&m_timers[group], &QTimer::timeout, this, [this, group] {
+            if (held(group)) { schedule(group); return; }
+            m_panels[group]->hide(); m_reveal[group]->show();
         });
-        m_panels[side]->hide();
+        m_panels[group]->hide();
     }
     auto add = [](QFrame* panel, QAction* action) {
         auto* button = new QToolButton(panel);
         button->setDefaultAction(action);configureReaderIconButton(button);
+        // Keyboard focus holds a panel open. A mouse click should not keep it
+        // open after the pointer leaves.
+        button->setFocusPolicy(Qt::TabFocus);
         button->setAccessibleName(action->text());
         panel->layout()->addWidget(button);
     };
-    for (auto* action : history) add(m_panels[0], action);
-    add(m_panels[1], zoomOut);
-    m_zoom = new QToolButton(m_panels[1]);
+    for (auto* action : history) add(m_panels[ViewHistory], action);
+    for (auto* action : edits) add(m_panels[EditHistory], action);
+    add(m_panels[Zoom], zoomOut);
+    m_zoom = new QToolButton(m_panels[Zoom]);
+    m_zoom->setFocusPolicy(Qt::TabFocus);
     m_zoom->setMinimumSize(72, 44); m_zoom->setPopupMode(QToolButton::InstantPopup);
     m_zoom->setStyleSheet(QStringLiteral("QToolButton{padding:0 8px;border:0;border-radius:7px;}QToolButton::menu-indicator{width:0;height:0;}"));
     m_zoom->setMenu(viewMenu); m_zoom->setAccessibleName(QStringLiteral("缩放倍率与页面视图"));
-    m_panels[1]->layout()->addWidget(m_zoom); add(m_panels[1], zoomIn);
-    connect(viewMenu, &QMenu::aboutToShow, this, [this] { reveal(1); });
-    connect(viewMenu, &QMenu::aboutToHide, this, [this] { schedule(1); });
+    m_panels[Zoom]->layout()->addWidget(m_zoom); add(m_panels[Zoom], zoomIn);
+    connect(viewMenu, &QMenu::aboutToShow, this, [this] { reveal(Zoom); });
+    connect(viewMenu, &QMenu::aboutToHide, this, [this] { schedule(Zoom); });
     m_placeTimer.setSingleShot(true);
     m_placeTimer.setInterval(0);
     connect(&m_placeTimer, &QTimer::timeout, this, &ReadingControls::place);
     qApp->installEventFilter(this);
     connect(viewport, &QObject::destroyed, this, [this] {
-        qApp->removeEventFilter(this);m_timers[0].stop();m_timers[1].stop();m_placeTimer.stop();m_viewport=nullptr;
+        qApp->removeEventFilter(this);
+        for (auto& timer : m_timers) timer.stop();
+        m_placeTimer.stop();
+        m_viewport = nullptr;
     });
     refreshAppearance(); place();
 }
-void ReadingControls::setHideDelaySeconds(int seconds)
+void ReadingControls::setHideDelaysMs(int viewHistoryMs, int editHistoryMs, int zoomMs)
 {
-    const int delay = std::clamp(seconds, 1, 30);
-    if (delay == m_delaySeconds) return;
-    m_delaySeconds = delay;
-    for (int side = 0; side < 2; ++side) if (m_panels[side]->isVisible()) schedule(side);
+    if (!m_viewport) return;
+    const int delays[GroupCount]{viewHistoryMs, editHistoryMs, zoomMs};
+    for (int group = 0; group < GroupCount; ++group) {
+        const int delay = std::clamp(delays[group], 500, 30000);
+        if (delay == m_delayMs[group]) continue;
+        m_delayMs[group] = delay;
+        if (m_panels[group]->isVisible()) schedule(group);
+    }
+}
+void ReadingControls::setPagePicker(QWidget* picker)
+{
+    m_pagePicker = picker;
+    place();
 }
 void ReadingControls::setZoom(qreal zoom)
 {
@@ -83,12 +104,15 @@ void ReadingControls::setZoom(qreal zoom)
     // decides where it may fit. Hidden QWidget move events can be deferred.
     place();
 }
-void ReadingControls::revealHistory() { reveal(0); }
-void ReadingControls::revealZoom() { reveal(1); }
+void ReadingControls::revealHistory() { reveal(ViewHistory); }
+void ReadingControls::revealEdits() { reveal(EditHistory); }
+void ReadingControls::revealZoom() { reveal(Zoom); }
 void ReadingControls::refreshAppearance()
 {
     if(!m_viewport)return;
-    for (auto* button : m_reveal) button->setIcon(uiIcon(QStringLiteral("chevron-up"), m_viewport->palette()));
+    for (int group = 0; group < GroupCount; ++group)
+        m_reveal[group]->setIcon(uiIcon(group == ViewHistory ? QStringLiteral("chevron-down") :
+            QStringLiteral("chevron-up"), m_viewport->palette()));
     // QPalette follows the native theme, including high contrast.
     for (auto* panel : m_panels) panel->setStyleSheet(QStringLiteral("QFrame#readingHud {border:1px solid palette(mid);border-radius:12px;background:palette(window);}"));
     place();
@@ -96,74 +120,110 @@ void ReadingControls::refreshAppearance()
 QList<QWidget*> ReadingControls::reservedOverlays() const
 {
     if(!m_viewport)return {};
-    return {m_panels[0],m_panels[1],m_reveal[0],m_reveal[1]};
+    return {m_panels[ViewHistory], m_panels[EditHistory], m_panels[Zoom],
+        m_reveal[ViewHistory], m_reveal[EditHistory], m_reveal[Zoom]};
 }
 void ReadingControls::place()
 {
     if(!m_viewport||m_placing)return;
     const QScopedValueRollback<bool> placing(m_placing,true);
-    const QList<QRect> before{m_panels[0]->geometry(),m_panels[1]->geometry(),
-        m_reveal[0]->geometry(),m_reveal[1]->geometry()};
-    const bool narrow = m_viewport->width() < 420;
-    for (int side = 0; side < 2; ++side) {
-        auto* panel = m_panels[side]; panel->ensurePolished();
-        panel->layout()->activate();panel->adjustSize();
-        const int y = std::max(0, m_viewport->height() - panel->height() - (side == 0 && narrow ? 78 : 16));
-        const int x = side == 0 ? 12 : std::max(0, m_viewport->width() - panel->width() - 12);
-        panel->move(x, y); panel->raise();
-        m_reveal[side]->move(side == 0 ? 12 : std::max(0, m_viewport->width() - 56), y + (panel->height() - 44) / 2);
-        m_reveal[side]->raise();
+    constexpr int sideMargin = 12;
+    constexpr int bottomMargin = 16;
+    constexpr int gap = 8;
+    const auto overlays = reservedOverlays();
+    QList<QRect> before;
+    for (const auto* widget : overlays) before.append(widget->geometry());
+    QRect rects[GroupCount];
+    for (int group = 0; group < GroupCount; ++group) {
+        auto* panel = m_panels[group];
+        panel->ensurePolished();
+        panel->layout()->activate();
+        panel->adjustSize();
+        const int right = std::max(0, m_viewport->width() - panel->width());
+        const int bottom = std::max(0, m_viewport->height() - panel->height());
+        const int x = group == Zoom ? std::max(0, right - sideMargin) : std::min(sideMargin, right);
+        const int y = group == ViewHistory ? std::min(sideMargin, bottom) : std::max(0, bottom - bottomMargin);
+        rects[group] = QRect(QPoint(x, y), panel->size());
     }
-    const QList<QRect> after{m_panels[0]->geometry(),m_panels[1]->geometry(),
-        m_reveal[0]->geometry(),m_reveal[1]->geometry()};
-    if(before!=after)Q_EMIT reservedGeometryChanged();
+    if (m_pagePicker && rects[ViewHistory].adjusted(0, 0, gap, 0).intersects(m_pagePicker->geometry()))
+        rects[ViewHistory].moveTop(m_pagePicker->geometry().bottom() + gap + 1);
+    if (rects[EditHistory].adjusted(0, 0, gap, 0).intersects(rects[Zoom]))
+        rects[EditHistory].moveBottom(rects[Zoom].top() - gap - 1);
+
+    for (int group = 0; group < GroupCount; ++group) {
+        const auto& rect = rects[group];
+        m_panels[group]->move(rect.topLeft());
+        m_panels[group]->raise();
+        const auto* revealButton = m_reveal[group];
+        const int x = group == Zoom ? rect.right() - revealButton->width() + 1 : rect.left();
+        const int y = rect.top() + (rect.height() - revealButton->height()) / 2;
+        m_reveal[group]->move(x, y);
+        m_reveal[group]->raise();
+    }
+    for (qsizetype index = 0; index < overlays.size(); ++index) {
+        if (before[index] != overlays[index]->geometry()) {
+            Q_EMIT reservedGeometryChanged();
+            break;
+        }
+    }
 }
-void ReadingControls::reveal(int side)
+void ReadingControls::reveal(int group)
 {
-    m_reveal[side]->hide(); m_panels[side]->show(); place(); schedule(side);
+    if (!m_viewport) return;
+    m_reveal[group]->hide(); m_panels[group]->show(); place(); schedule(group);
 }
-void ReadingControls::schedule(int side) { m_timers[side].start(m_delaySeconds * 1000); }
-bool ReadingControls::held(int side) const
+void ReadingControls::schedule(int group)
+{
+    if (m_viewport && m_panels[group]->isVisible()) m_timers[group].start(m_delayMs[group]);
+}
+bool ReadingControls::held(int group) const
 {
     const auto* focus = QApplication::focusWidget();
-    return m_panels[side]->underMouse() || (focus && (focus == m_panels[side] || m_panels[side]->isAncestorOf(focus)))
-        || m_touchHeld.contains(side) || QApplication::mouseButtons() != Qt::NoButton
-        || (side == 1 && m_viewMenu->isVisible());
+    return m_panels[group]->underMouse() || (focus && (focus == m_panels[group] || m_panels[group]->isAncestorOf(focus)))
+        || m_contactHeld.contains(group) || (group == Zoom && m_viewMenu->isVisible());
 }
-int ReadingControls::sideOf(QWidget* widget) const
+int ReadingControls::groupOf(QWidget* widget) const
 {
     if (!widget) return -1;
-    for (int side = 0; side < 2; ++side)
-        if (widget == m_panels[side] || m_panels[side]->isAncestorOf(widget) || widget == m_reveal[side]) return side;
+    for (int group = 0; group < GroupCount; ++group)
+        if (widget == m_panels[group] || m_panels[group]->isAncestorOf(widget) || widget == m_reveal[group]) return group;
     return -1;
 }
 bool ReadingControls::eventFilter(QObject* watched, QEvent* event)
 {
     if (!m_viewport) return false;
-    // Ignored touch sequences may become synthesized mouse input. Release any
-    // retained contact on either form of completion, even outside the panel.
-    if (event->type()==QEvent::TouchEnd || event->type()==QEvent::TouchCancel || event->type()==QEvent::MouseButtonRelease
-        || event->type()==QEvent::TabletRelease || event->type()==QEvent::WindowDeactivate) {
-        m_touchHeld.clear();
-        for(int i=0;i<2;++i) if(m_panels[i]->isVisible()) schedule(i);
+    const auto type = event->type();
+    // A grab may finish outside the panel or be synthesized as mouse input.
+    // Restart only the timers for controls that actually held a contact.
+    if (type == QEvent::TouchEnd || type == QEvent::TouchCancel || type == QEvent::MouseButtonRelease
+        || type == QEvent::TabletRelease || type == QEvent::WindowDeactivate) {
+        for (int group : m_contactHeld) schedule(group);
+        m_contactHeld.clear();
     }
-    if (watched == m_viewport && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) place();
-    auto* widget = qobject_cast<QWidget*>(watched);
-    const int side = sideOf(widget);
-    if(!m_placing&&(side>=0||watched==m_viewport)&&
-        (event->type()==QEvent::FontChange||event->type()==QEvent::StyleChange||
-         event->type()==QEvent::PaletteChange||event->type()==QEvent::LayoutRequest))
+    if (watched == m_viewport && (type == QEvent::Resize || type == QEvent::Show)) place();
+    if (watched == m_pagePicker.data() && (type == QEvent::Resize || type == QEvent::Move || type == QEvent::Show))
         m_placeTimer.start();
-    if (side >= 0) {
-        switch (event->type()) {
+    auto* widget = qobject_cast<QWidget*>(watched);
+    const int group = groupOf(widget);
+    if(!m_placing&&(group>=0||watched==m_viewport)&&
+        (type==QEvent::FontChange||type==QEvent::StyleChange||
+         type==QEvent::PaletteChange||type==QEvent::LayoutRequest))
+        m_placeTimer.start();
+    if (group >= 0) {
+        switch (type) {
         case QEvent::Enter: case QEvent::Wheel:
-            reveal(side); break;
+            reveal(group); break;
         case QEvent::FocusIn:
-            if (widget != m_reveal[side]) reveal(side);
+            if (widget != m_reveal[group]) reveal(group);
             break;
-        case QEvent::TouchBegin: m_touchHeld.insert(side); reveal(side); break;
-        case QEvent::TouchEnd: case QEvent::TouchCancel: m_touchHeld.remove(side); schedule(side); break;
-        case QEvent::Leave: case QEvent::FocusOut: case QEvent::MouseButtonRelease: schedule(side); break;
+        case QEvent::TouchBegin:
+            m_contactHeld.insert(group);
+            reveal(group);
+            break;
+        case QEvent::MouseButtonPress: case QEvent::MouseButtonDblClick: case QEvent::TabletPress:
+            m_contactHeld.insert(group); break;
+        case QEvent::Leave: case QEvent::FocusOut:
+            schedule(group); break;
         default: break;
         }
     }

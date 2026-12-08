@@ -2,6 +2,7 @@
 #pragma once
 #include <QObject>
 #include <QList>
+#include <QPointer>
 #include <QSet>
 #include <QTimer>
 
@@ -17,13 +18,16 @@ class ReadingControls final : public QObject {
     Q_OBJECT
 public:
     ReadingControls(QWidget* viewport, const QList<QAction*>& history,
+                    const QList<QAction*>& edits,
                     QAction* zoomOut, QAction* zoomIn, QMenu* viewMenu, QObject* parent);
-    void setHideDelaySeconds(int seconds);
+    void setHideDelaysMs(int viewHistoryMs, int editHistoryMs, int zoomMs);
+    void setPagePicker(QWidget* picker);
     void setZoom(qreal zoom);
     void revealHistory();
+    void revealEdits();
     void revealZoom();
     void refreshAppearance();
-    // Reserve both full panels and their reveal buttons even while hidden.
+    // Reserve full panels and their reveal buttons even while hidden.
     // Showing a transient HUD must not move another overlay out of its way.
     QList<QWidget*> reservedOverlays() const;
 signals:
@@ -31,20 +35,22 @@ signals:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 private:
+    enum Group { ViewHistory, EditHistory, Zoom, GroupCount };
     void place();
-    void reveal(int side);
-    void schedule(int side);
-    bool held(int side) const;
-    int sideOf(QWidget* widget) const;
+    void reveal(int group);
+    void schedule(int group);
+    bool held(int group) const;
+    int groupOf(QWidget* widget) const;
     QWidget* m_viewport = nullptr;
-    QFrame* m_panels[2]{};
-    QToolButton* m_reveal[2]{};
+    QPointer<QWidget> m_pagePicker;
+    QFrame* m_panels[GroupCount]{};
+    QToolButton* m_reveal[GroupCount]{};
     QToolButton* m_zoom = nullptr;
     QMenu* m_viewMenu = nullptr;
-    QTimer m_timers[2];
+    QTimer m_timers[GroupCount];
     QTimer m_placeTimer;
-    QSet<int> m_touchHeld;
-    int m_delaySeconds = 3;
+    QSet<int> m_contactHeld;
+    int m_delayMs[GroupCount]{500, 500, 500};
     bool m_placing = false;
 };
 }

@@ -4,6 +4,14 @@ Original explanatory text: CC BY-SA 4.0. See COPYRIGHT.md.
 
 ## English (en)
 
+### 0.3.20 corner controls
+
+Open Settings → Appearance and interface to adjust the hide delay from 0.5
+to 30 seconds in 0.1 second increments. Clear the uniform delay option to set
+individual delays for upper-left view history, lower-left undo and redo, and
+lower-right zoom and view controls. Earlier settings migrate their existing
+delay to the common field and each group.
+
 ### 0.3.18 editing selected annotations
 
 Switch to Select and choose an annotation. The controls beside the selection
@@ -287,6 +295,10 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 ## Traditional Chinese (zh-TC)
 
+### 0.3.20 角落控件
+
+在設定的「外觀與介面」可用 0.1 秒為單位調整 0.5–30 秒的空閒隱藏時間。取消勾選「統一隱藏時間」後，可分別設定左上視角歷史、左下復原／重做和右下縮放／視圖。既有秒數轉存至共用時間和三組獨立時間。
+
 ### 0.3.18 選取批注後編輯
 
 切換至「框選／移動」，選取批注後可從選區旁開啟外觀屬性，或鎖定及解鎖。批注清單標示鎖定狀態。複製鎖定的批注後，貼上的副本可直接編輯。剪下時會保留鎖定的物件。用手寫筆拖動把手可等比縮放或旋轉文字框、筆跡和圖形。用滑鼠或手指拖動把手時須開啟跟隨工具。文字框縮放會同步調整字體大小。啟用「包含正文標記」後，可編輯審閱標記的顏色和透明度，位置仍固定在原文字上。儲存 PDF 可保留這些變更。
@@ -392,6 +404,10 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 可選遷移, 管理器支援目前/勾選/全部清理和校驗後另存恢復副本. 不代替普通儲存.
 
 ## Simplified Chinese (zh-SC)
+
+### 0.3.20 角落控件
+
+在设置的「外观与界面」可用 0.1 秒为单位调整 0.5–30 秒的空闲隐藏时间。取消勾选「统一隐藏时间」后，可分别设置左上视角历史、左下撤销／重做和右下缩放／视图。已有秒数会转换到统一时间和三组独立时间。
 
 ### 0.3.18 选中批注后编辑
 

@@ -96,10 +96,12 @@ void MainWindow::buildReaderChrome()
             action->setChecked(action->data() == m_layout->currentData()); action->setEnabled(m_layout->isEnabled());
         }
     });
-    m_readingControls = new ReadingControls(m_view->viewport(), {m_backAction,m_forwardAction,m_undoAction,m_redoAction},
-                                           m_zoomOutAction, m_zoomInAction, viewMenu, this);
-    for (auto* action : {m_backAction,m_forwardAction,m_undoAction,m_redoAction})
+    m_readingControls = new ReadingControls(m_view->viewport(), {m_backAction,m_forwardAction},
+                                           {m_undoAction,m_redoAction}, m_zoomOutAction, m_zoomInAction, viewMenu, this);
+    for (auto* action : {m_backAction,m_forwardAction})
         connect(action, &QAction::triggered, m_readingControls, &ReadingControls::revealHistory);
+    for (auto* action : {m_undoAction,m_redoAction})
+        connect(action, &QAction::triggered, m_readingControls, &ReadingControls::revealEdits);
     for (auto* action : {m_zoomInAction,m_zoomOutAction,m_fitAction,m_fitPageAction,m_fitHeightAction})
         connect(action, &QAction::triggered, m_readingControls, &ReadingControls::revealZoom);
     connect(m_view, &DocumentView::viewStateChanged, this, [this](const DocumentView::ViewState&, const QString& reason) {
@@ -107,7 +109,6 @@ void MainWindow::buildReaderChrome()
         if (reason == QStringLiteral("zoom") || reason.startsWith(QStringLiteral("fit"))) m_readingControls->revealZoom();
         else if (reason != QStringLiteral("resize")) m_readingControls->revealHistory();
     });
-    connect(m_view, &DocumentView::annotationsCommitted, m_readingControls, &ReadingControls::revealHistory);
 
     auto* rail = new QFrame;
     rail->setObjectName(QStringLiteral("readerRail")); rail->setFixedWidth(56);
@@ -221,7 +222,13 @@ void MainWindow::refreshReaderChrome()
     m_annotationsRail->defaultAction()->setEnabled(m_sidebarAction->isEnabled());
     m_pagesRail->setIcon(uiIcon(QStringLiteral("pages"),palette()));
     m_annotationsRail->setIcon(uiIcon(QStringLiteral("annotations"),palette()));
-    m_readingControls->setHideDelaySeconds(m_preferences.controlsHideDelaySeconds);
+    if (m_preferences.uniformControlsHideDelay) {
+        const int delay = m_preferences.controlsHideDelayMs;
+        m_readingControls->setHideDelaysMs(delay, delay, delay);
+    } else {
+        m_readingControls->setHideDelaysMs(m_preferences.viewHistoryHideDelayMs,
+            m_preferences.editHistoryHideDelayMs, m_preferences.zoomControlsHideDelayMs);
+    }
     m_readingControls->setZoom(m_view->zoom()); m_readingControls->refreshAppearance();
     if (m_chromePageNumber) {
         const bool enabled=m_pageCount>0&&m_pageNumber->isEnabled();
@@ -238,8 +245,8 @@ void MainWindow::refreshReaderChrome()
         m_chromePageTotal->setText(m_pageCount>0?QStringLiteral("/ %1").arg(m_pageCount):QStringLiteral("/ --"));
         auto* pages = m_chromePageNumber->parentWidget(); pages->adjustSize();
         pages->move(std::max(4,m_view->viewport()->width()-pages->width()-12),12);pages->raise();
-        // Reserve the complete page capsule and both complete bottom HUDs,
-        // including their hidden state, after their actual layout is known.
+        m_readingControls->setPagePicker(pages);
+        // Reserve the page capsule and all HUDs, including the full bounds of hidden groups.
         auto overlays=m_readingControls->reservedOverlays();overlays.append(pages);
         m_favoritesBar->setReservedOverlays(overlays);
     }

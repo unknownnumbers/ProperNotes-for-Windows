@@ -62,7 +62,11 @@ private:
     QComboBox* m_theme = nullptr;
     QCheckBox* m_sidebar = nullptr;
     QSpinBox* m_sidebarWidth = nullptr;
-    QSpinBox* m_hideDelay = nullptr;
+    QCheckBox* m_uniformHideDelay = nullptr;
+    QDoubleSpinBox* m_hideDelay = nullptr;
+    QDoubleSpinBox* m_viewHistoryHideDelay = nullptr;
+    QDoubleSpinBox* m_editHistoryHideDelay = nullptr;
+    QDoubleSpinBox* m_zoomHideDelay = nullptr;
     QCheckBox* m_favoritesVisible = nullptr;
     QCheckBox* m_favoritesPinned = nullptr;
     QComboBox* m_favoritesOrientation = nullptr;

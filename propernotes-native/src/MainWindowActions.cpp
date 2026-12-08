@@ -3,6 +3,7 @@
 #include "AnnotationListPane.h"
 #include "MainWindowState.h"
 #include "FavoritesBar.h"
+#include "ReadingControls.h"
 #include "DocumentSession.h"
 #include "SettingsDialog.h"
 #include "ThumbnailBrowser.h"
@@ -163,6 +164,7 @@ void MainWindow::commitAnnotations(int page, const PageAnnotations& before, cons
     if (auto* item = m_pages->item(page)) item->setIcon(m_sidebarPlaceholder);
     m_sidebarPreviewTimer->start();
     updateUi();
+    m_readingControls->revealEdits();
     scheduleWorkspaceSave();
 }
 

@@ -8,6 +8,10 @@ Developed through human and AI collaboration. Some AI-assisted material has not 
 
 ## English (en)
 
+0.3.20 places view history at the upper left, undo and redo at the lower left,
+and zoom and view controls at the lower right. The three groups can share a
+hide delay or use their own values. The default for new settings is 0.5 seconds.
+
 0.3.19 handles pixel scrolling in the full-screen page overview, leaves room
 under the last row's page numbers, and requests previews using the actual grid.
 The selection bar has a distinct background and a Delete action for editable
@@ -226,6 +230,8 @@ Original code is GPL-3.0-only; original explanatory documentation is CC BY-SA 4.
 
 ## Traditional Chinese (zh-TC)
 
+0.3.20 將視角返回／前進放在左上角、復原／重做放在左下角，縮放及視圖控件放在右下角。新設定預設統一空閒 0.5 秒隱藏，取消勾選「統一隱藏時間」後可分組設定。
+
 0.3.19 修正「展開頁面」的像素捲動，最後一列頁碼下方留出空間，並依實際排列載入縮圖。選區操作列加入背景和「刪除」。僅選取鎖定批注時顯示可用的複製及解鎖操作。收藏工具列的右鍵選單提供垂直、水平及四邊停靠。上、下停靠採水平排列，左、右停靠採垂直排列。解除固定後，拖動時會預覽目標邊。
 
 0.3.18 可在選取批注後鎖定、解鎖及修改適用外觀。鎖定的批注仍可選取和複製。混選時只修改符合條件且未鎖定的物件。文字框可與可移動批注一同等比縮放和旋轉，審閱標記仍定位在原文字上。鎖定和變換可復原，並隨 PDF 儲存。操作見[便攜版指南](PORTABLE.md)。
@@ -306,6 +312,8 @@ Unicode 原文仍可編輯; 不打包字型, 缺字型時編輯覆蓋層可能�
 完整便攜包以 `Start-ProperNotes.cmd` 啟動, 不需要 WebView2、Node.js 或本機 Qt SDK. 依賴下載及構建只在 GitHub 託管流程執行, 普通啟動不構建或安裝. 實際編譯及驗收範圍見包內紀錄; 構建流程不啟動應用或測試. 原創程式 GPL-3.0-only, 原創說明 CC BY-SA 4.0, 第三方保留原條款.
 
 ## Simplified Chinese (zh-SC)
+
+0.3.20 将视角返回／前进放在左上角、撤销／重做放在左下角，缩放和视图控件放在右下角。新配置默认统一空闲 0.5 秒隐藏，取消勾选「统一隐藏时间」后可分组设置。
 
 0.3.19 修正「展开页面」的像素滚动，最后一排页码下方留出空间，并按实际排列加载缩略图。选区操作条加入背景和「删除」。仅选中锁定批注时显示可用的复制和解锁操作。收藏工具栏右键菜单提供垂直、水平和四边停靠。上、下停靠采用水平排列，左、右停靠采用垂直排列。解除固定后，拖动时会预览目标边。
 

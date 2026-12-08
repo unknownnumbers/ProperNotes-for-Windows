@@ -20,7 +20,7 @@ namespace propernotes {
 namespace {
 constexpr qint64 MaximumSettingsBytes = 256 * 1024;
 constexpr int MaximumRoots = 32;
-constexpr int SettingsSchemaVersion = 13;
+constexpr int SettingsSchemaVersion = 14;
 
 bool fail(QString* error, const QString& message)
 {
@@ -108,8 +108,11 @@ bool AppPreferences::validate(const AppPreferenceValues& value, QString* error)
         return fail(error, QStringLiteral("工具或阅读偏好无效，未覆盖设置。"));
     if (!QStringList{QStringLiteral("system"), QStringLiteral("light"), QStringLiteral("dark")}.contains(value.theme))
         return fail(error, QStringLiteral("界面主题无效。"));
-    if (value.controlsHideDelaySeconds < 1 || value.controlsHideDelaySeconds > 30)
-        return fail(error, QStringLiteral("底角控件隐藏时间须为 1–30 秒。"));
+    for (const int delay : {value.controlsHideDelayMs, value.viewHistoryHideDelayMs,
+                            value.editHistoryHideDelayMs, value.zoomControlsHideDelayMs}) {
+        if (delay < MinControlsHideDelayMs || delay > MaxControlsHideDelayMs || delay % ControlsHideDelayStepMs != 0)
+            return fail(error, QStringLiteral("角落控件隐藏时间须为 0.5–30 秒，精确到 0.1 秒。"));
+    }
     if (value.sidebarWidth < 112 || value.sidebarWidth > 400 || !value.penColor.isValid() || value.penColor.alpha() != 255 ||
         !std::isfinite(value.penWidthPt) || value.penWidthPt < 0.5 || value.penWidthPt > 24)
         return fail(error, QStringLiteral("侧栏或笔样式超出当前支持范围。"));
@@ -177,7 +180,8 @@ bool AppPreferences::load()
     if (schemaVersion >= 2) rootKeys.append(QStringLiteral("tools"));
     if (schemaVersion >= 3) { rootKeys.append(QStringLiteral("favorites")); rootKeys.append(QStringLiteral("favoritesBar")); }
     if (schemaVersion >= 8) rootKeys.append(QStringLiteral("editTextMarkups"));
-    if (schemaVersion >= 10) rootKeys.append(QStringLiteral("controlsHideDelaySeconds"));
+    if (schemaVersion >= 14) rootKeys.append(QStringLiteral("controlsHideDelay"));
+    else if (schemaVersion >= 10) rootKeys.append(QStringLiteral("controlsHideDelaySeconds"));
     if (!exactKeys(root, rootKeys))
         return fail(&m_error, QStringLiteral("设置文件含未知字段；未覆盖原文件。"));
     const QJsonObject backup = root.value(QStringLiteral("backup")).toObject();
@@ -189,11 +193,32 @@ bool AppPreferences::load()
         !backup.value(QStringLiteral("directory")).isString() || !backup.value(QStringLiteral("knownDirectories")).isArray())
         return fail(&m_error, QStringLiteral("设置字段类型或范围无效；未覆盖原文件。"));
     AppPreferenceValues candidate;
-    if (schemaVersion >= 10) {
+    if (schemaVersion >= 14) {
+        const auto value = root.value(QStringLiteral("controlsHideDelay"));
+        const auto delay = value.toObject();
+        if (!value.isObject() || !exactKeys(delay, {QStringLiteral("uniform"), QStringLiteral("commonMs"),
+                QStringLiteral("viewHistoryMs"), QStringLiteral("editHistoryMs"), QStringLiteral("zoomMs")}) ||
+            !delay.value(QStringLiteral("uniform")).isBool())
+            return fail(&m_error, QStringLiteral("角落控件隐藏时间无效，原设置文件保留。"));
+        for (const auto& key : {QStringLiteral("commonMs"), QStringLiteral("viewHistoryMs"),
+                                QStringLiteral("editHistoryMs"), QStringLiteral("zoomMs")}) {
+            if (!integer(delay.value(key), MinControlsHideDelayMs, MaxControlsHideDelayMs))
+                return fail(&m_error, QStringLiteral("角落控件隐藏时间无效，原设置文件保留。"));
+        }
+        candidate.uniformControlsHideDelay = delay.value(QStringLiteral("uniform")).toBool();
+        candidate.controlsHideDelayMs = delay.value(QStringLiteral("commonMs")).toInt();
+        candidate.viewHistoryHideDelayMs = delay.value(QStringLiteral("viewHistoryMs")).toInt();
+        candidate.editHistoryHideDelayMs = delay.value(QStringLiteral("editHistoryMs")).toInt();
+        candidate.zoomControlsHideDelayMs = delay.value(QStringLiteral("zoomMs")).toInt();
+    } else if (schemaVersion >= 10) {
         const auto delay = root.value(QStringLiteral("controlsHideDelaySeconds"));
         if (!integer(delay, 1, 30))
-            return fail(&m_error, QStringLiteral("底角控件隐藏时间无效，原设置文件保留。"));
-        candidate.controlsHideDelaySeconds = delay.toInt();
+            return fail(&m_error, QStringLiteral("角落控件隐藏时间无效，原设置文件保留。"));
+        const int ms = delay.toInt() * 1000;
+        candidate.controlsHideDelayMs = ms;
+        candidate.viewHistoryHideDelayMs = ms;
+        candidate.editHistoryHideDelayMs = ms;
+        candidate.zoomControlsHideDelayMs = ms;
     }
     if (schemaVersion >= 2 &&
         (!root.value(QStringLiteral("tools")).isObject()
@@ -272,12 +297,17 @@ bool AppPreferences::save(const AppPreferenceValues& requested)
                        {QStringLiteral("retainCount"), candidate.backupRetainCount},
                        {QStringLiteral("directory"), candidate.backupDirectory},
                        {QStringLiteral("knownDirectories"), directories}};
+    const QJsonObject controlsHideDelay{{QStringLiteral("uniform"), candidate.uniformControlsHideDelay},
+                                       {QStringLiteral("commonMs"), candidate.controlsHideDelayMs},
+                                       {QStringLiteral("viewHistoryMs"), candidate.viewHistoryHideDelayMs},
+                                       {QStringLiteral("editHistoryMs"), candidate.editHistoryHideDelayMs},
+                                       {QStringLiteral("zoomMs"), candidate.zoomControlsHideDelayMs}};
     const QJsonObject root{{QStringLiteral("schemaVersion"), SettingsSchemaVersion}, {QStringLiteral("theme"), candidate.theme},
                            {QStringLiteral("sidebarVisible"), candidate.sidebarVisible}, {QStringLiteral("sidebarWidth"), candidate.sidebarWidth},
                            {QStringLiteral("penColor"), candidate.penColor.name(QColor::HexRgb)}, {QStringLiteral("penWidthPt"), candidate.penWidthPt},
                            {QStringLiteral("backup"), backup}, {QStringLiteral("tools"), toolPreferencesJson(candidate.tools)},
                            {QStringLiteral("editTextMarkups"), candidate.editTextMarkups},
-                           {QStringLiteral("controlsHideDelaySeconds"), candidate.controlsHideDelaySeconds},
+                           {QStringLiteral("controlsHideDelay"), controlsHideDelay},
                            {QStringLiteral("favorites"),favoriteToolsJson(candidate.favorites)},
                            {QStringLiteral("favoritesBar"),favoritesBarJson(candidate.favoritesBar)}};
     const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
