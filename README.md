@@ -8,6 +8,10 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
+0.3.18 adds undoable annotation locks, editable appearance for selected text boxes
+and text review marks, and uniform scaling and rotation of text boxes. See the
+[portable guide](propernotes-native/PORTABLE.md). 原生 0.3.18 新增批注鎖定、文字框與審閱標記外觀編輯，以及文字框等比縮放和旋轉。原生 0.3.18 新增批注锁定、文字框与审阅标记外观编辑，以及文字框等比缩放和旋转。
+
 English (en): The new focused prototype uses Qt 6 and PDF4QT, with tablet pressure through Qt. It implements opening an existing PDF, handwriting, whole/partial erasure, editable text boxes and document-session undo/redo, saving a single PDF, and reopening its own editable annotations. This is a separate program from the previous preview. It does not yet port the full earlier feature set. Compilation and packaging status are recorded with each artifact; application launch, functional tests and device acceptance are not performed by the workflow. See [native scope and portable use](propernotes-native/README.md), [limits](propernotes-native/KNOWN-LIMITATIONS.md) and [cloud build inputs](propernotes-native/cloud/README.md).
 
 Traditional Chinese (zh-TC): 新原生原型採 Qt 6 + PDF4QT, 透過 Qt 接收筆壓, 聚焦開啟 PDF、手寫、整筆/局部擦除、文字框及整文件會話撤銷/重做、儲存單一 PDF, 以及重開繼續編輯原生批注. 此為獨立程式, 尚未移植前版全部功能. 每份產物附編譯及組包紀錄, 流程不啟動應用或執行功能/裝置驗收. 詳見上述原生版說明及限制.

@@ -69,6 +69,7 @@ public:
     bool isTextEditing() const { return m_editor != nullptr; }
     QSet<QUuid> selectionIds() const { return m_selection; }
     bool hasObjectSelection() const;
+    bool hasCuttableObjects() const;
     PageAnnotations selectedObjects() const;
     void selectObjects(const QSet<QUuid>& ids, bool includeTextMarkups = false);
     void clearSelection();
@@ -137,15 +138,20 @@ private:
     void beginTextSelection(const QPointF& position);
     void updateTextSelection(const QPointF& position);
     void positionEditor();
-    const InkStroke* selectedInkStroke() const;
-    const ShapeAnnotation* selectedShape() const;
     bool hasTransformSelection() const;
     bool hasSelectedTextMarkup() const;
+    bool hasEditableSelection() const;
+    QRectF selectionBounds() const;
+    template<class Object> bool selectedForEdit(const Object& object) const
+    {
+        return !object.locked && m_selection.contains(object.id);
+    }
     void deleteSelection();
     void updateSelectionActions();
     QToolButton* selectionActionAt(const QPointF& position) const;
     void beginObjectStyleEdit();
     void cancelObjectStyleEdit();
+    void setSelectionLocked(bool locked);
     QRectF selectionTransformFrame() const;
     QPointF selectionRotationHandle(const QRectF& frame) const;
     bool beginSelectionTransform(const QPointF& position, Source source);
@@ -155,6 +161,7 @@ private:
     QSet<QUuid> objectsIn(const QRectF& pdfRect) const;
     QRectF movableSelectionBounds(const PageAnnotations& annotations) const;
     QUuid firstMovableId() const;
+    const TextBox* selectedTextBoxForResize() const;
     int textResizeCornerAt(const QPointF& widgetPoint) const;
     QTransform pdfToWidget() const;
     QSizeF imageSize() const;
@@ -231,12 +238,15 @@ private:
     QToolButton* m_objectCutButton = nullptr;
     QToolButton* m_objectCopyButton = nullptr;
     QToolButton* m_deleteSelectionButton = nullptr;
+    QToolButton* m_lockSelectionButton = nullptr;
+    QToolButton* m_unlockSelectionButton = nullptr;
     QToolButton* m_touchSelectionAction = nullptr;
     QPointF m_touchSelectionStart;
     QPointer<QDialog> m_objectStyleDialog;
     QRect m_visibleCanvasRect;
     QUuid m_editTextId;
     QRectF m_editTextRect;
+    bool m_editingRotatedText = false;
     PageAnnotations m_beforeTextEdit;
     std::shared_ptr<const PdfTextPage> m_textPage;
     QVector<TextMarkupQuad> m_selectedTextQuads;

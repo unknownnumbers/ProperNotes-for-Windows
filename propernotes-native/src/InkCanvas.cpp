@@ -11,10 +11,12 @@
 #include <QEvent>
 #include <QFocusEvent>
 #include <QFont>
+#include <QFontComboBox>
 #include <QFormLayout>
 #include <QIcon>
 #include <QKeyEvent>
 #include <QInputMethod>
+#include <QLabel>
 #include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
@@ -37,6 +39,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <type_traits>
 #include <utility>
 
 namespace propernotes {
@@ -203,6 +206,37 @@ std::array<QPointF, 4> rectCorners(const QRectF& rect)
     return {rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft()};
 }
 
+template<typename Annotations, typename Visit>
+void visitSelectedAnnotations(Annotations& annotations, const QSet<QUuid>& ids, bool includeMarkup, Visit visit)
+{
+    const auto visitList = [&](auto& list) {
+        for (auto& object : list) {
+            if (ids.contains(object.id)) visit(object);
+        }
+    };
+    visitList(annotations.strokes);
+    visitList(annotations.shapes);
+    visitList(annotations.textBoxes);
+    if (includeMarkup) visitList(annotations.textMarkups);
+}
+
+template<typename Object>
+auto& primaryColor(Object& object)
+{
+    if constexpr (std::is_same_v<std::remove_cv_t<Object>, ShapeAnnotation>)
+        return object.style.strokeColor;
+    else
+        return object.color;
+}
+
+struct StyleNumber {
+    QDoubleSpinBox* input = nullptr;
+    QCheckBox* apply = nullptr;
+    qreal initial = 0;
+
+    bool changed() const { return input && (apply ? apply->isChecked() : input->value() != initial); }
+};
+
 class SelectionActionButton final : public QToolButton {
 public:
     SelectionActionButton(const QString& label, const QString& description, QWidget* parent) : QToolButton(parent)
@@ -250,10 +284,14 @@ InkCanvas::InkCanvas(QWidget* parent) : QWidget(parent)
     m_objectCutButton = new SelectionActionButton(QStringLiteral("剪切"), QStringLiteral("剪切所选的批注"), this);
     m_objectCopyButton = new SelectionActionButton(QStringLiteral("复制"), QStringLiteral("复制所选的批注"), this);
     m_deleteSelectionButton = new SelectionActionButton(QStringLiteral("删除"), QStringLiteral("删除所选的批注，可撤销"), this);
+    m_lockSelectionButton = new SelectionActionButton(QStringLiteral("锁定"), QStringLiteral("锁定所选批注，防止误改"), this);
+    m_unlockSelectionButton = new SelectionActionButton(QStringLiteral("解锁"), QStringLiteral("解锁所选批注"), this);
     connect(m_objectStyleButton, &QToolButton::clicked, this, &InkCanvas::beginObjectStyleEdit);
     connect(m_objectCutButton, &QToolButton::clicked, this, &InkCanvas::objectCutRequested);
     connect(m_objectCopyButton, &QToolButton::clicked, this, &InkCanvas::objectCopyRequested);
     connect(m_deleteSelectionButton, &QToolButton::clicked, this, &InkCanvas::deleteSelection);
+    connect(m_lockSelectionButton, &QToolButton::clicked, this, [this] { setSelectionLocked(true); });
+    connect(m_unlockSelectionButton, &QToolButton::clicked, this, [this] { setSelectionLocked(false); });
     qApp->installEventFilter(this);
     updateCursor();
     updateSelectionActions();
@@ -385,6 +423,7 @@ void InkCanvas::setEditTextMarkups(bool enabled)
     }
     if (before != m_selection) {
         m_touchSelectionAction = nullptr;
+        cancelObjectStyleEdit();
         updateSelectionActions();
         Q_EMIT selectionChanged();
         update();
@@ -452,6 +491,7 @@ void InkCanvas::setVisibleCanvasRect(const QRect& visibleRect)
     if (visibleRect == m_visibleCanvasRect) return;
     m_visibleCanvasRect = visibleRect;
     if (!m_visibleCanvasRect.intersects(rect())) cancelObjectStyleEdit();
+    else if (m_editingRotatedText) positionEditor();
     updateSelectionActions();
 }
 
@@ -527,16 +567,19 @@ void InkCanvas::rebuildInkCache()
     for (const auto& markup : m_annotations.textMarkups) paintTextMarkup(painter, markup);
     qsizetype strokeIndex = 0;
     for (const auto& stroke : m_annotations.strokes) {
-        const bool preview = !m_transformPreview.strokes.isEmpty() && m_selection.contains(stroke.id);
+        const bool preview = !m_transformPreview.strokes.isEmpty() && selectedForEdit(stroke);
         paintInkStroke(painter, preview ? m_transformPreview.strokes[strokeIndex++] : stroke);
     }
     qsizetype shapeIndex = 0;
     for (const auto& shape : m_annotations.shapes) {
-        const bool preview = !m_transformPreview.shapes.isEmpty() && m_selection.contains(shape.id);
+        const bool preview = !m_transformPreview.shapes.isEmpty() && selectedForEdit(shape);
         paintShape(painter, preview ? m_transformPreview.shapes[shapeIndex++] : shape);
     }
+    qsizetype textIndex = 0;
     for (const auto& text : m_annotations.textBoxes) {
-        if (!m_editor || text.id != m_editTextId) paintTextBox(painter, text);
+        const bool preview = !m_transformPreview.textBoxes.isEmpty() && selectedForEdit(text);
+        if (!m_editor || text.id != m_editTextId)
+            paintTextBox(painter, preview ? m_transformPreview.textBoxes[textIndex++] : text);
     }
     update();
 }
@@ -597,18 +640,37 @@ void InkCanvas::paintEvent(QPaintEvent*)
             const qreal edge = handle.y() < frame.top() ? frame.top() : frame.bottom();
             painter.drawLine(QPointF(handle.x(), edge), handle);
             painter.drawEllipse(handle, 6, 6);
-        } else if (m_selection.size() == 1) {
-            for (const auto& text : m_annotations.textBoxes) {
-                if (!m_selection.contains(text.id)) continue;
-                painter.setBrush(Qt::white);
-                for (const QPointF& point : {text.rect.topLeft(), text.rect.topRight(), text.rect.bottomRight(), text.rect.bottomLeft()})
-                    painter.drawRect(QRectF(widgetPointForPdf(point) - QPointF(4, 4), QSizeF(8, 8)));
+        }
+        if (const auto* text = selectedTextBoxForResize()) {
+            const TextBox& box = m_transformPreview.textBoxes.isEmpty() ? *text : m_transformPreview.textBoxes.front();
+            const QTransform boxToWidget = textBoxRotation(box) * transform;
+            QPolygonF outline;
+            for (const auto& point : rectCorners(box.rect)) outline.append(boxToWidget.map(point));
+            painter.setPen(QPen(QColor("#2674d9"), 1.3, Qt::DashLine));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawPolygon(outline);
+            if (m_gesture == Gesture::None || m_gesture == Gesture::TextResize) {
+                painter.setPen(QPen(QColor("#2674d9"), 1.3));
+                painter.setBrush(QColor("#e4efff"));
+                for (const QPointF& corner : outline)
+                    painter.drawRect(QRectF(corner - QPointF(3.5, 3.5), QSizeF(7, 7)));
             }
         }
+        const auto drawLockedBounds = [&](const auto& objects, auto boundsOf) {
+            for (const auto& object : objects)
+                if (object.locked && m_selection.contains(object.id))
+                    painter.drawRect(transform.mapRect(boundsOf(object)));
+        };
         painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(QColor("#2674d9"), 1.3, Qt::DotLine));
+        const QColor lockedColor(m_darkTheme ? "#a28e6c" : "#8b6136");
+        painter.setPen(QPen(lockedColor, 1.3, Qt::DotLine));
+        drawLockedBounds(m_annotations.strokes, inkStrokeBounds);
+        drawLockedBounds(m_annotations.shapes, shapeBounds);
+        drawLockedBounds(m_annotations.textBoxes, textBoxBounds);
         for (const auto& markup : m_annotations.textMarkups) {
-            if (m_selection.contains(markup.id)) painter.drawPath(transform.map(textMarkupPath(markup)));
+            if (!m_selection.contains(markup.id)) continue;
+            painter.setPen(QPen(markup.locked ? lockedColor : QColor("#2674d9"), 1.3, Qt::DotLine));
+            painter.drawPath(transform.map(textMarkupPath(markup)));
         }
     }
     if (m_editingEnabled && (m_tool == Tool::ObjectEraser || m_hoverEraser) && insidePaper(m_hoverPosition)) {
@@ -641,18 +703,30 @@ bool InkCanvas::hasTransformSelection() const
 {
     if (!m_editingEnabled || m_pageIndex < 0 || m_background.isNull() || m_tool != Tool::Select || m_selection.isEmpty())
         return false;
-    const bool selectedTextBox = std::any_of(m_annotations.textBoxes.cbegin(), m_annotations.textBoxes.cend(), [this](const TextBox& text) {
-        return m_selection.contains(text.id);
-    });
-    const auto selected = [this](const auto& object) { return m_selection.contains(object.id); };
-    return !selectedTextBox && (std::any_of(m_annotations.strokes.cbegin(), m_annotations.strokes.cend(), selected)
-        || std::any_of(m_annotations.shapes.cbegin(), m_annotations.shapes.cend(), selected));
+    const auto editable = [this](const auto& object) { return selectedForEdit(object); };
+    return std::any_of(m_annotations.strokes.cbegin(), m_annotations.strokes.cend(), editable)
+        || std::any_of(m_annotations.shapes.cbegin(), m_annotations.shapes.cend(), editable)
+        || std::any_of(m_annotations.textBoxes.cbegin(), m_annotations.textBoxes.cend(), editable);
 }
 
 bool InkCanvas::hasObjectSelection() const
 {
     return m_editingEnabled && m_pageIndex >= 0 && !m_background.isNull() && m_tool == Tool::Select
         && !m_selection.isEmpty() && !hasSelectedTextMarkup();
+}
+
+bool InkCanvas::hasCuttableObjects() const
+{
+    return hasObjectSelection() && hasTransformSelection();
+}
+
+bool InkCanvas::hasEditableSelection() const
+{
+    if (!m_editingEnabled || m_pageIndex < 0 || m_background.isNull() || m_tool != Tool::Select || m_selection.isEmpty())
+        return false;
+    if (hasTransformSelection()) return true;
+    return m_editTextMarkups && std::any_of(m_annotations.textMarkups.cbegin(), m_annotations.textMarkups.cend(),
+        [this](const TextMarkup& markup) { return selectedForEdit(markup); });
 }
 
 PageAnnotations InkCanvas::selectedObjects() const
@@ -696,32 +770,12 @@ void InkCanvas::selectObjects(const QSet<QUuid>& ids, bool includeTextMarkups)
     update();
 }
 
-const InkStroke* InkCanvas::selectedInkStroke() const
-{
-    if (!m_editingEnabled || m_pageIndex < 0 || m_background.isNull() || m_tool != Tool::Select || m_selection.size() != 1)
-        return nullptr;
-    const auto id = *m_selection.cbegin();
-    const auto stroke = std::find_if(m_annotations.strokes.cbegin(), m_annotations.strokes.cend(),
-        [&id](const InkStroke& value) { return value.id == id; });
-    return stroke == m_annotations.strokes.cend() ? nullptr : &*stroke;
-}
-
-const ShapeAnnotation* InkCanvas::selectedShape() const
-{
-    if (!hasObjectSelection() || m_selection.size() != 1) return nullptr;
-    const auto id = *m_selection.cbegin();
-    const auto shape = std::find_if(m_annotations.shapes.cbegin(), m_annotations.shapes.cend(),
-        [&id](const ShapeAnnotation& value) { return value.id == id; });
-    return shape == m_annotations.shapes.cend() ? nullptr : &*shape;
-}
-
 void InkCanvas::updateSelectionActions()
 {
-    const auto hideActions = [this] {
-        m_objectStyleButton->hide();
-        m_objectCutButton->hide();
-        m_objectCopyButton->hide();
-        m_deleteSelectionButton->hide();
+    const std::array buttons {m_objectStyleButton, m_objectCutButton, m_objectCopyButton,
+        m_deleteSelectionButton, m_lockSelectionButton, m_unlockSelectionButton};
+    const auto hideActions = [&buttons] {
+        for (auto* button : buttons) button->hide();
     };
     if (m_gesture != Gesture::None || m_editor || m_objectStyleDialog || m_externalPenContact || !m_editingEnabled
         || m_pageIndex < 0 || m_background.isNull() || m_tool != Tool::Select || m_selection.isEmpty()) {
@@ -730,30 +784,28 @@ void InkCanvas::updateSelectionActions()
     }
 
     const bool anchored = hasSelectedTextMarkup();
+    const bool editable = hasEditableSelection();
+    const bool copyable = hasObjectSelection();
+    bool locked = false;
+    visitSelectedAnnotations(std::as_const(m_annotations), m_selection, m_editTextMarkups,
+        [&locked](const auto& object) { locked |= object.locked; });
+
     bool hasRotateHandle = hasTransformSelection();
     const QRect visible = m_visibleCanvasRect.intersected(rect());
     const QRect available = visible.adjusted(6, 6, -6, -6);
-    QRectF frame = hasRotateHandle ? selectionTransformFrame() : pdfToWidget().mapRect(movableSelectionBounds(m_annotations));
-    if (anchored && !frame.intersects(QRectF(visible))) {
-        frame = {};
+    QRectF frame = hasRotateHandle ? selectionTransformFrame() : QRectF();
+    if (!frame.intersects(QRectF(visible))) {
+        frame = pdfToWidget().mapRect(selectionBounds());
         hasRotateHandle = false;
-        const QTransform transform = pdfToWidget();
-        for (const auto& markup : m_annotations.textMarkups) {
-            if (m_selection.contains(markup.id)) frame = frame.united(transform.mapRect(textMarkupBounds(markup)));
-        }
     }
     const QRectF visibleFrame = frame.intersected(QRectF(visible));
     QVector<QToolButton*> actions;
-    if (anchored) {
-        m_objectCutButton->hide();
-        m_objectCopyButton->hide();
-        actions.append(m_deleteSelectionButton);
-    } else {
-        m_deleteSelectionButton->hide();
-        actions = {m_objectCutButton, m_objectCopyButton};
+    const std::array shown {editable, hasCuttableObjects(), copyable, anchored && editable, editable, locked};
+    for (size_t i = 0; i < buttons.size(); ++i) {
+        if (shown[i]) actions.append(buttons[i]);
+        else buttons[i]->hide();
     }
-    if (selectedInkStroke() || selectedShape()) actions.prepend(m_objectStyleButton);
-    else m_objectStyleButton->hide();
+    if (actions.isEmpty()) return;
 
     constexpr int gap = 3;
     QSize buttonSize;
@@ -786,102 +838,186 @@ void InkCanvas::updateSelectionActions()
 
 QToolButton* InkCanvas::selectionActionAt(const QPointF& position) const
 {
-    for (auto* button : {m_objectStyleButton, m_objectCutButton, m_objectCopyButton, m_deleteSelectionButton}) {
+    for (auto* button : {m_objectStyleButton, m_objectCutButton, m_objectCopyButton, m_deleteSelectionButton,
+             m_lockSelectionButton, m_unlockSelectionButton}) {
         if (button->isVisible() && button->isEnabled() && button->geometry().contains(position.toPoint())) return button;
     }
     return nullptr;
 }
 
+void InkCanvas::setSelectionLocked(bool locked)
+{
+    if (!m_editingEnabled || m_pageIndex < 0 || m_background.isNull() || m_tool != Tool::Select
+        || m_selection.isEmpty() || hasActiveGesture() || hasPointerContact() || m_externalPenContact)
+        return;
+    const auto before = m_annotations;
+    QUuid focus;
+    visitSelectedAnnotations(m_annotations, m_selection, m_editTextMarkups, [&](auto& object) {
+        if (object.locked == locked) return;
+        object.locked = locked;
+        if (focus.isNull()) focus = object.id;
+    });
+    if (!focus.isNull())
+        commit(before, locked ? QStringLiteral("annotation-lock") : QStringLiteral("annotation-unlock"),
+            focus, false, Tool::Select);
+}
+
 void InkCanvas::beginObjectStyleEdit()
 {
-    const InkStroke* stroke = selectedInkStroke();
-    const ShapeAnnotation* shape = selectedShape();
-    if ((!stroke && !shape) || hasActiveGesture() || hasPointerContact() || m_externalPenContact) return;
+    if (!hasEditableSelection() || hasActiveGesture() || hasPointerContact() || m_externalPenContact) return;
 
-    const auto originalStroke = stroke ? std::optional<InkStroke>(*stroke) : std::nullopt;
-    const auto originalShape = shape ? std::optional<ShapeAnnotation>(*shape) : std::nullopt;
-    const QColor originalColor = shape ? shape->style.strokeColor : stroke->color;
-    const QRectF objectRect = shape ? shapeBounds(*shape) : inkStrokeBounds(*stroke);
-    const QUuid id = shape ? shape->id : stroke->id;
+    const auto before = m_annotations;
+    const auto ids = m_selection;
     const int page = m_pageIndex;
     const qreal userUnit = m_pageUserUnit;
-    const bool highlighter = stroke && stroke->kind == InkStrokeKind::Highlighter;
+    const bool mixed = ids.size() > 1;
+    const InkStroke* ink = nullptr;
+    const ShapeAnnotation* shape = nullptr;
+    const ShapeAnnotation* areaShape = nullptr;
+    const TextBox* text = nullptr;
+    bool highlighter = false;
+    bool normalWidth = false;
+    bool minimumOpacity = false;
+    qsizetype count = 0;
+    QColor initialColor;
+    visitSelectedAnnotations(before, ids, m_editTextMarkups, [&](const auto& object) {
+        if (object.locked) return;
+        if (count++ == 0) initialColor = primaryColor(object);
+        using Object = std::decay_t<decltype(object)>;
+        if constexpr (std::is_same_v<Object, InkStroke>) {
+            if (!ink) ink = &object;
+            highlighter |= object.kind == InkStrokeKind::Highlighter;
+            normalWidth |= object.kind == InkStrokeKind::Pen;
+        } else if constexpr (std::is_same_v<Object, ShapeAnnotation>) {
+            if (!shape) shape = &object;
+            if (!areaShape && isAreaShape(object.kind)) areaShape = &object;
+            normalWidth = true;
+            minimumOpacity = true;
+        } else if constexpr (std::is_same_v<Object, TextBox>) {
+            if (!text) text = &object;
+        } else {
+            minimumOpacity = true;
+        }
+    });
+    if (count == 0) return;
+
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowModality(Qt::WindowModal);
-    if (shape) dialog->setWindowTitle(QStringLiteral("编辑形状样式"));
-    else dialog->setWindowTitle(highlighter ? QStringLiteral("编辑自由荧光笔样式") : QStringLiteral("编辑笔迹样式"));
+    dialog->setWindowTitle(QStringLiteral("编辑所选批注的样式"));
     auto* form = new QFormLayout(dialog);
+    if (mixed) {
+        auto* scope = new QLabel(QStringLiteral("编辑 %1 个未锁定批注。勾选要应用的字段。").arg(count), dialog);
+        scope->setWordWrap(true);
+        form->addRow(scope);
+    }
 
-    const auto colorControl = [this, dialog, form](const QString& label, const QColor& initial) {
+    const auto addField = [form, dialog, mixed](const QString& label, QWidget* field) -> QCheckBox* {
+        if (!mixed) {
+            form->addRow(label, field);
+            return nullptr;
+        }
+        auto* apply = new QCheckBox(label, dialog);
+        field->setEnabled(false);
+        form->addRow(apply, field);
+        connect(apply, &QCheckBox::toggled, field, &QWidget::setEnabled);
+        return apply;
+    };
+    const auto colorControl = [this, dialog](const QColor& initial) {
         auto* button = new QPushButton(dialog);
-        auto* picker = new QColorDialog(initial.toRgb(), dialog);
-        auto color = std::make_shared<QColor>(initial.toRgb());
+        auto* picker = new QColorDialog(QColor(initial.rgb()), dialog);
+        auto color = std::make_shared<QColor>(QColor(initial.rgb()));
         const auto showColor = [button](const QColor& value) {
             QPixmap swatch(18, 18);
-            swatch.fill(QColor(value.rgb()));
+            swatch.fill(value);
             button->setIcon(QIcon(swatch));
             button->setText(value.name(QColor::HexRgb));
         };
         showColor(*color);
         connect(button, &QPushButton::clicked, picker, [picker, color] {
-            picker->setCurrentColor(QColor(color->rgb()));
+            picker->setCurrentColor(*color);
             picker->open();
         });
-        connect(picker, &QColorDialog::colorSelected, dialog, [color, showColor](const QColor& value) {
-            *color = value.toRgb();
+        connect(picker, &QColorDialog::colorSelected, button, [color, showColor](const QColor& value) {
+            *color = QColor(value.rgb());
             showColor(*color);
         });
-        form->addRow(label, button);
         return std::pair{button, color};
     };
-    const auto draftColor = colorControl(shape ? QStringLiteral("线条颜色") : QStringLiteral("颜色"), originalColor).second;
+    const auto numberControl = [dialog](qreal initial, qreal minimum, qreal maximum, qreal step, int decimals,
+                                        const QString& suffix) {
+        auto* field = new QDoubleSpinBox(dialog);
+        field->setDecimals(decimals);
+        field->setSingleStep(step);
+        field->setSuffix(suffix);
+        field->setRange(minimum, maximum);
+        field->setValue(initial);
+        return StyleNumber{field, nullptr, field->value()};
+    };
 
-    auto* width = new QDoubleSpinBox(dialog);
-    width->setDecimals(3);
-    width->setSingleStep(0.5);
-    width->setSuffix(QStringLiteral(" pt"));
-    const qreal originalWidth = (shape ? shape->style.widthPt : stroke->widthPt) * userUnit;
-    const qreal normalMinWidth = highlighter ? MinHighlighterWidthPt : 0.5;
-    const qreal normalMaxWidth = highlighter ? MaxHighlighterWidthPt : 24;
-    width->setRange(std::min(originalWidth, normalMinWidth), std::max(originalWidth, normalMaxWidth));
-    width->setValue(originalWidth);
-    const qreal initialWidth = width->value();
-    form->addRow(QStringLiteral("粗细"), width);
+    const auto [colorButton, draftColor] = colorControl(initialColor);
+    const QString colorLabel = mixed ? QStringLiteral("主颜色") : shape ? QStringLiteral("线条颜色")
+        : text ? QStringLiteral("文字颜色") : QStringLiteral("颜色");
+    auto* applyColor = addField(colorLabel, colorButton);
 
-    auto* opacity = new QDoubleSpinBox(dialog);
-    opacity->setDecimals(2);
-    opacity->setSuffix(QStringLiteral("%"));
-    const qreal originalOpacity = originalColor.alphaF() * 100;
-    const qreal minimumOpacity = shape ? 1 : highlighter ? MinHighlighterOpacity : 0;
-    opacity->setRange(std::min(minimumOpacity, originalOpacity), 100);
-    opacity->setValue(originalOpacity);
-    const qreal initialOpacity = opacity->value();
-    form->addRow(shape ? QStringLiteral("线条不透明度") : QStringLiteral("不透明度"), opacity);
+    const qreal initialOpacity = initialColor.alphaF() * 100;
+    const qreal opacityFloor = minimumOpacity || highlighter ? 1.0 : 0.0;
+    auto opacity = numberControl(initialOpacity, mixed ? opacityFloor : std::min(initialOpacity, opacityFloor),
+        100, 1, 2, QStringLiteral("%"));
+    opacity.apply = addField(shape && !mixed ? QStringLiteral("线条不透明度") : QStringLiteral("不透明度"), opacity.input);
+
+    StyleNumber width;
+    if (ink || shape) {
+        const qreal value = (ink ? ink->widthPt : shape->style.widthPt) * userUnit;
+        const qreal minWidth = highlighter ? MinHighlighterWidthPt : 0.5;
+        const qreal maxWidth = normalWidth ? 24.0 : MaxHighlighterWidthPt;
+        width = numberControl(value, mixed ? minWidth : std::min(minWidth, value),
+            mixed ? maxWidth : std::max(maxWidth, value), 0.5, 3, QStringLiteral(" pt"));
+        width.apply = addField(mixed ? QStringLiteral("粗细（笔迹／形状）") : QStringLiteral("粗细"), width.input);
+    }
+
+    QFontComboBox* family = nullptr;
+    QCheckBox* applyFamily = nullptr;
+    QString initialFamily;
+    StyleNumber fontSize;
+    if (text) {
+        family = new QFontComboBox(dialog);
+        family->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        family->setMinimumContentsLength(18);
+        family->setCurrentFont(QFont(text->fontFamily));
+        initialFamily = family->currentFont().family();
+        applyFamily = addField(mixed ? QStringLiteral("字体（文字框）") : QStringLiteral("字体"), family);
+        const qreal value = text->fontSizePt * userUnit;
+        fontSize = numberControl(value, mixed ? 4.0 : std::min(4.0, value),
+            mixed ? 240.0 : std::max(240.0, value), 1, 3, QStringLiteral(" pt"));
+        fontSize.apply = addField(mixed ? QStringLiteral("字号（文字框）") : QStringLiteral("字号"), fontSize.input);
+    }
 
     QCheckBox* fillEnabled = nullptr;
-    QDoubleSpinBox* fillOpacity = nullptr;
+    QCheckBox* applyFill = nullptr;
+    StyleNumber fillOpacity;
     std::shared_ptr<QColor> draftFill;
-    qreal initialFillOpacity = 0;
-    if (shape && isAreaShape(shape->kind)) {
-        const QColor originalFill = shape->style.fillColor;
-        fillEnabled = new QCheckBox(QStringLiteral("填充"), dialog);
-        fillEnabled->setChecked(originalFill.alpha() > 0);
-        form->addRow(fillEnabled);
-        const auto fill = colorControl(QStringLiteral("填充颜色"), originalFill);
+    QColor initialFill;
+    if (areaShape) {
+        initialFill = areaShape->style.fillColor;
+        auto* fillOptions = new QWidget(dialog);
+        auto* fillForm = new QFormLayout(fillOptions);
+        fillForm->setContentsMargins(0, 0, 0, 0);
+        fillEnabled = new QCheckBox(QStringLiteral("启用填充"), fillOptions);
+        fillEnabled->setChecked(initialFill.alpha() != 0);
+        fillForm->addRow(fillEnabled);
+
+        const auto fill = colorControl(initialFill);
         draftFill = fill.second;
-        fillOpacity = new QDoubleSpinBox(dialog);
-        fillOpacity->setDecimals(2);
-        fillOpacity->setSuffix(QStringLiteral("%"));
-        const qreal originalFillOpacity = originalFill.alphaF() * 100;
-        fillOpacity->setRange(originalFillOpacity > 0 ? std::min(qreal(1), originalFillOpacity) : 1, 100);
-        fillOpacity->setValue(originalFillOpacity > 0 ? originalFillOpacity : 25);
-        initialFillOpacity = fillOpacity->value();
-        form->addRow(QStringLiteral("填充不透明度"), fillOpacity);
+        fillForm->addRow(QStringLiteral("颜色"), fill.first);
+        const qreal fillValue = initialFill.alpha() > 0 ? initialFill.alphaF() * 100 : 25;
+        fillOpacity = numberControl(fillValue, std::min(1.0, fillValue), 100, 1, 2, QStringLiteral("%"));
+        fillForm->addRow(QStringLiteral("不透明度"), fillOpacity.input);
         fill.first->setEnabled(fillEnabled->isChecked());
-        fillOpacity->setEnabled(fillEnabled->isChecked());
+        fillOpacity.input->setEnabled(fillEnabled->isChecked());
         connect(fillEnabled, &QCheckBox::toggled, fill.first, &QWidget::setEnabled);
-        connect(fillEnabled, &QCheckBox::toggled, fillOpacity, &QWidget::setEnabled);
+        connect(fillEnabled, &QCheckBox::toggled, fillOpacity.input, &QWidget::setEnabled);
+        applyFill = addField(mixed ? QStringLiteral("填充（矩形／椭圆）") : QStringLiteral("填充"), fillOptions);
     }
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Apply | QDialogButtonBox::Cancel, dialog);
@@ -891,68 +1027,69 @@ void InkCanvas::beginObjectStyleEdit()
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     form->addRow(buttons);
 
-    connect(dialog, &QDialog::finished, this, [this, dialog, page, userUnit, id, originalStroke, originalShape,
-            originalColor, draftColor, width, opacity, initialWidth, initialOpacity, fillEnabled, fillOpacity,
-            initialFillOpacity, draftFill](int result) {
+    connect(dialog, &QDialog::finished, this, [=, this](int result) {
         if (m_objectStyleDialog.data() != dialog) return;
         m_objectStyleDialog.clear();
-        if (result == QDialog::Accepted && page == m_pageIndex && qFuzzyCompare(userUnit, m_pageUserUnit)) {
-            QColor color = originalColor;
-            if (draftColor->rgb() != originalColor.rgb()) {
-                color = *draftColor;
-                color.setAlphaF(originalColor.alphaF());
-            }
-            if (opacity->value() != initialOpacity) color.setAlphaF(opacity->value() / 100);
-            const qreal chosenWidth = std::clamp(width->value() / userUnit, MinInkStrokeWidthPt, MaxInkStrokeWidthPt);
-            if (originalStroke) {
-                const InkStroke* selected = selectedInkStroke();
-                if (selected && *selected == *originalStroke) {
-                    auto edited = *originalStroke;
-                    edited.color = color;
-                    if (width->value() != initialWidth) edited.widthPt = chosenWidth;
-                    if (edited != *selected) {
-                        const qsizetype index = selected - m_annotations.strokes.constData();
-                        const auto before = m_annotations;
-                        m_annotations.strokes[index] = std::move(edited);
-                        commit(before, QStringLiteral("ink-style"), id, false, Tool::Select);
-                        return;
-                    }
+        if (result == QDialog::Accepted && page == m_pageIndex && m_tool == Tool::Select && m_editingEnabled
+            && ids == m_selection && qFuzzyCompare(userUnit, m_pageUserUnit) && before == m_annotations) {
+            const bool setColor = applyColor ? applyColor->isChecked() : draftColor->rgb() != initialColor.rgb();
+            const bool setOpacity = opacity.changed();
+            const bool setWidth = width.changed();
+            const bool setSize = fontSize.changed();
+            const QString selectedFamily = family ? family->currentFont().family() : QString();
+            const bool setFamily = family && (applyFamily ? applyFamily->isChecked() : selectedFamily != initialFamily);
+            const bool setFill = fillEnabled && (!applyFill || applyFill->isChecked());
+            const auto editColor = [setColor, setOpacity, &draftColor, &opacity](QColor& color) {
+                if (setColor && draftColor->rgb() != color.rgb()) {
+                    QColor replacement = *draftColor;
+                    replacement.setAlphaF(color.alphaF());
+                    color = replacement;
                 }
-            } else {
-                const ShapeAnnotation* selected = selectedShape();
-                if (selected && *selected == *originalShape) {
-                    auto edited = *originalShape;
-                    edited.style.strokeColor = color;
-                    if (width->value() != initialWidth) edited.style.widthPt = chosenWidth;
-                    if (fillEnabled) {
-                        const QColor& originalFill = originalShape->style.fillColor;
-                        QColor& fill = edited.style.fillColor;
-                        if (draftFill->rgb() != originalFill.rgb()) {
-                            fill = *draftFill;
-                            fill.setAlphaF(originalFill.alphaF());
+                if (setOpacity) color.setAlphaF(opacity.input->value() / 100);
+            };
+            auto candidate = before;
+            QUuid focus;
+            bool valid = true;
+            visitSelectedAnnotations(candidate, ids, m_editTextMarkups, [&](auto& object) {
+                if (object.locked) return;
+                if (focus.isNull()) focus = object.id;
+                editColor(primaryColor(object));
+                using Object = std::decay_t<decltype(object)>;
+                if constexpr (std::is_same_v<Object, InkStroke>) {
+                    if (setWidth) object.widthPt = std::clamp(width.input->value() / userUnit,
+                        MinInkStrokeWidthPt, MaxInkStrokeWidthPt);
+                } else if constexpr (std::is_same_v<Object, ShapeAnnotation>) {
+                    if (setWidth) object.style.widthPt = std::clamp(width.input->value() / userUnit,
+                        MinInkStrokeWidthPt, MaxInkStrokeWidthPt);
+                    if (setFill && isAreaShape(object.kind)) {
+                        auto& fill = object.style.fillColor;
+                        if ((applyFill || draftFill->rgb() != initialFill.rgb()) && draftFill->rgb() != fill.rgb()) {
+                            QColor replacement = *draftFill;
+                            replacement.setAlphaF(fill.alphaF());
+                            fill = replacement;
                         }
                         if (!fillEnabled->isChecked()) fill.setAlpha(0);
-                        else if (originalFill.alpha() == 0 || fillOpacity->value() != initialFillOpacity)
-                            fill.setAlphaF(fillOpacity->value() / 100);
+                        else if (applyFill || fill.alpha() == 0 || fillOpacity.changed())
+                            fill.setAlphaF(fillOpacity.input->value() / 100);
                     }
-                    if (edited != *selected) {
-                        if (validShape(edited)) {
-                            const qsizetype index = selected - m_annotations.shapes.constData();
-                            const auto before = m_annotations;
-                            m_annotations.shapes[index] = std::move(edited);
-                            commit(before, QStringLiteral("shape-style"), id, false, Tool::Select);
-                            return;
-                        }
-                        Q_EMIT activity(QStringLiteral("形状样式无效，请保留可见的线条或填充。"));
-                    }
+                    valid &= validShape(object);
+                } else if constexpr (std::is_same_v<Object, TextBox>) {
+                    if (setFamily) object.fontFamily = selectedFamily;
+                    if (setSize) object.fontSizePt = std::clamp(fontSize.input->value() / userUnit, 1.0, 1000.0);
                 }
+            });
+            if (!valid) Q_EMIT activity(QStringLiteral("形状样式超出可编辑范围，未应用本次修改。"));
+            else if (candidate != before) {
+                m_annotations = std::move(candidate);
+                commit(before, QStringLiteral("annotation-style"), focus, false, Tool::Select);
+                return;
             }
         }
         updateSelectionActions();
         Q_EMIT operationFinished();
     });
 
-    const QRectF frame = pdfToWidget().mapRect(objectRect);
+    const QRectF frame = pdfToWidget().mapRect(selectionBounds());
     const QRectF visible = frame.intersected(QRectF(m_visibleCanvasRect));
     const QPoint anchor = m_objectStyleButton->isVisible() ? m_objectStyleButton->mapToGlobal(QPoint(0, m_objectStyleButton->height()))
         : mapToGlobal((visible.isEmpty() ? frame.center() : visible.center()).toPoint());
@@ -982,23 +1119,38 @@ QRectF InkCanvas::objectBounds(const QUuid& id) const
     for (const auto& shape : m_annotations.shapes)
         if (shape.id == id) return shapeBounds(shape);
     for (const auto& text : m_annotations.textBoxes)
-        if (text.id == id) return text.rect;
+        if (text.id == id) return textBoxBounds(text);
     for (const auto& markup : m_annotations.textMarkups)
         if (markup.id == id) return textMarkupBounds(markup);
     return {};
 }
 
-QRectF InkCanvas::movableSelectionBounds(const PageAnnotations& annotations) const
+QRectF InkCanvas::selectionBounds() const
 {
     QRectF result;
+    const auto include = [&](const auto& annotations, auto boundsOf) {
+        for (const auto& object : annotations)
+            if (m_selection.contains(object.id)) result = result.united(boundsOf(object));
+    };
+    include(m_annotations.strokes, inkStrokeBounds);
+    include(m_annotations.shapes, shapeBounds);
+    include(m_annotations.textBoxes, textBoxBounds);
+    if (m_editTextMarkups) include(m_annotations.textMarkups, textMarkupBounds);
+    return result;
+}
+
+QRectF InkCanvas::movableSelectionBounds(const PageAnnotations& annotations) const
+{
+    if (m_selection.isEmpty()) return {};
+    QRectF result;
     for (const auto& stroke : annotations.strokes) {
-        if (m_selection.contains(stroke.id)) result = result.united(inkStrokeBounds(stroke));
+        if (selectedForEdit(stroke)) result = result.united(inkStrokeBounds(stroke));
     }
     for (const auto& shape : annotations.shapes) {
-        if (m_selection.contains(shape.id)) result = result.united(shapeBounds(shape));
+        if (selectedForEdit(shape)) result = result.united(shapeBounds(shape));
     }
     for (const auto& text : annotations.textBoxes) {
-        if (m_selection.contains(text.id)) result = result.united(text.rect);
+        if (selectedForEdit(text)) result = result.united(textBoxBounds(text));
     }
     return result;
 }
@@ -1006,21 +1158,24 @@ QRectF InkCanvas::movableSelectionBounds(const PageAnnotations& annotations) con
 QUuid InkCanvas::firstMovableId() const
 {
     for (const auto& stroke : m_annotations.strokes)
-        if (m_selection.contains(stroke.id)) return stroke.id;
+        if (selectedForEdit(stroke)) return stroke.id;
     for (const auto& shape : m_annotations.shapes)
-        if (m_selection.contains(shape.id)) return shape.id;
+        if (selectedForEdit(shape)) return shape.id;
     for (const auto& text : m_annotations.textBoxes)
-        if (m_selection.contains(text.id)) return text.id;
+        if (selectedForEdit(text)) return text.id;
     return {};
 }
 
 QRectF InkCanvas::selectionTransformFrame() const
 {
-    const bool hasPreview = !m_transformPreview.strokes.isEmpty() || !m_transformPreview.shapes.isEmpty();
+    const bool hasPreview = !m_transformPreview.strokes.isEmpty() || !m_transformPreview.shapes.isEmpty()
+        || !m_transformPreview.textBoxes.isEmpty();
     const QRectF bounds = movableSelectionBounds(hasPreview ? m_transformPreview : m_annotations);
     const QRectF frame = pdfToWidget().mapRect(bounds);
-    const qreal padX = std::max(qreal(3), (40 - frame.width()) / 2);
-    const qreal padY = std::max(qreal(3), (40 - frame.height()) / 2);
+    // Keep group scaling handles outside a text box's own frame-resize corners.
+    const qreal minimumPadding = selectedTextBoxForResize() ? 18 : 3;
+    const qreal padX = std::max(minimumPadding, (40 - frame.width()) / 2);
+    const qreal padY = std::max(minimumPadding, (40 - frame.height()) / 2);
     return frame.adjusted(-padX, -padY, padX, padY);
 }
 
@@ -1090,7 +1245,7 @@ void InkCanvas::updateSelectionTransform(const QPointF& position, Qt::KeyboardMo
             return m_transformPivot + QPointF(cosine * delta.x() - sine * delta.y(), sine * delta.x() + cosine * delta.y());
         };
         for (const auto& original : m_beforeGesture.strokes) {
-            if (!m_selection.contains(original.id)) continue;
+            if (!selectedForEdit(original)) continue;
             InkStroke stroke = original;
             stroke.widthPt *= scale;
             if (stroke.widthPt < MinInkStrokeWidthPt || stroke.widthPt > MaxInkStrokeWidthPt) {
@@ -1113,7 +1268,7 @@ void InkCanvas::updateSelectionTransform(const QPointF& position, Qt::KeyboardMo
         }
         for (const auto& original : m_beforeGesture.shapes) {
             if (m_transformRejected) break;
-            if (!m_selection.contains(original.id)) continue;
+            if (!selectedForEdit(original)) continue;
             ShapeAnnotation shape = original;
             const QPointF center = shapeCenter(original);
             const QPointF newCenter = mapPoint(center);
@@ -1127,6 +1282,20 @@ void InkCanvas::updateSelectionTransform(const QPointF& position, Qt::KeyboardMo
             }
             candidate.shapes.append(std::move(shape));
         }
+        for (const auto& original : m_beforeGesture.textBoxes) {
+            if (m_transformRejected) break;
+            if (!selectedForEdit(original)) continue;
+            TextBox box = original;
+            box.rect.setSize(original.rect.size() * scale);
+            box.rect.moveCenter(mapPoint(original.rect.center()));
+            box.fontSizePt *= scale;
+            box.rotationDegrees = std::remainder(original.rotationDegrees + angle * 180 / std::numbers::pi_v<qreal>, 360.0);
+            if (!validTextBoxGeometry(box) || !allowed.contains(textBoxBounds(box))) {
+                m_transformRejected = true;
+                break;
+            }
+            candidate.textBoxes.append(std::move(box));
+        }
     }
 
     if (m_transformRejected) candidate = {};
@@ -1138,7 +1307,7 @@ void InkCanvas::updateSelectionTransform(const QPointF& position, Qt::KeyboardMo
 QUuid InkCanvas::textAt(const QPointF& point) const
 {
     for (auto it = m_annotations.textBoxes.crbegin(); it != m_annotations.textBoxes.crend(); ++it)
-        if (it->rect.contains(point)) return it->id;
+        if (it->rect.contains(textBoxRotation(*it).inverted().map(point))) return it->id;
     return {};
 }
 
@@ -1153,8 +1322,12 @@ QSet<QUuid> InkCanvas::objectsIn(const QRectF& rect) const
         if (rect.intersects(shapeBounds(shape)) && (shapeOutline(shape).intersects(rect) || shapeFill(shape).intersects(rect)))
             result.insert(shape.id);
     }
-    for (const auto& text : m_annotations.textBoxes)
-        if (rect.intersects(text.rect) || rect.contains(text.rect)) result.insert(text.id);
+    for (const auto& text : m_annotations.textBoxes) {
+        if (!rect.intersects(textBoxBounds(text))) continue;
+        QPainterPath path;
+        path.addRect(text.rect);
+        if (textBoxRotation(text).map(path).intersects(rect)) result.insert(text.id);
+    }
     if (m_editTextMarkups) {
         for (const auto& markup : m_annotations.textMarkups) {
             const auto path = textMarkupPath(markup);
@@ -1164,15 +1337,23 @@ QSet<QUuid> InkCanvas::objectsIn(const QRectF& rect) const
     return result;
 }
 
+const TextBox* InkCanvas::selectedTextBoxForResize() const
+{
+    if (!m_editingEnabled || m_tool != Tool::Select || m_selection.size() != 1) return nullptr;
+    for (const auto& text : m_annotations.textBoxes) {
+        if (selectedForEdit(text)) return &text;
+    }
+    return nullptr;
+}
+
 int InkCanvas::textResizeCornerAt(const QPointF& point) const
 {
-    if (m_selection.size() != 1) return -1;
-    for (const auto& text : m_annotations.textBoxes) {
-        if (!m_selection.contains(text.id)) continue;
-        const QVector<QPointF> corners{text.rect.topLeft(), text.rect.topRight(), text.rect.bottomRight(), text.rect.bottomLeft()};
-        for (int index = 0; index < corners.size(); ++index)
-            if (QLineF(point, widgetPointForPdf(corners[index])).length() <= 7) return index;
-    }
+    const auto* text = selectedTextBoxForResize();
+    if (!text) return -1;
+    const auto corners = rectCorners(text->rect);
+    const QTransform transform = textBoxRotation(*text) * pdfToWidget();
+    for (size_t index = 0; index < corners.size(); ++index)
+        if (QLineF(point, transform.map(corners[index])).length() <= 9) return int(index);
     return -1;
 }
 
@@ -1244,10 +1425,13 @@ void InkCanvas::pointerPress(const QPointF& position, const QPointF& global, qre
         m_focusId = shape.id;
     } else if (m_tool == Tool::Select) {
         m_resizeCorner = followsTool ? textResizeCornerAt(position) : -1;
+        const auto* text = selectedTextBoxForResize();
+        const bool onSelection = text ? text->rect.contains(textBoxRotation(*text).inverted().map(m_gestureStart))
+            : movableSelectionBounds(m_annotations).contains(m_gestureStart);
         if (m_resizeCorner >= 0) {
             m_gesture = Gesture::TextResize;
             m_focusId = *m_selection.cbegin();
-        } else if (!m_selection.isEmpty() && movableSelectionBounds(m_annotations).contains(m_gestureStart)) {
+        } else if (onSelection) {
             m_gesture = Gesture::Move;
             m_focusId = firstMovableId();
         } else {
@@ -1397,9 +1581,9 @@ void InkCanvas::pointerMove(const QPointF& position, const QPointF& global, qrea
         delta.setY(std::clamp(delta.y(), minY, maxY));
         m_annotations = m_beforeGesture;
         for (auto& stroke : m_annotations.strokes)
-            if (m_selection.contains(stroke.id)) for (auto& point : stroke.points) point.position += delta;
+            if (selectedForEdit(stroke)) for (auto& point : stroke.points) point.position += delta;
         for (auto& shape : m_annotations.shapes) {
-            if (!m_selection.contains(shape.id)) continue;
+            if (!selectedForEdit(shape)) continue;
             shape.start += delta;
             shape.end += delta;
             if (!validShape(shape)) {
@@ -1408,17 +1592,34 @@ void InkCanvas::pointerMove(const QPointF& position, const QPointF& global, qrea
                 return;
             }
         }
-        for (auto& text : m_annotations.textBoxes)
-            if (m_selection.contains(text.id)) text.rect.translate(delta);
+        for (auto& text : m_annotations.textBoxes) {
+            if (!selectedForEdit(text)) continue;
+            text.rect.translate(delta);
+            if (!validTextBoxGeometry(text)) {
+                m_annotations = m_beforeGesture;
+                break;
+            }
+        }
         rebuildInkCache();
     } else if (m_gesture == Gesture::TextResize) {
         m_annotations = m_beforeGesture;
         for (auto& text : m_annotations.textBoxes) {
-            if (text.id != m_focusId) continue;
-            const QVector<QPointF> opposite{text.rect.bottomRight(), text.rect.bottomLeft(), text.rect.topLeft(), text.rect.topRight()};
-            const QRectF candidate(opposite[m_resizeCorner], clampedPdfPoint(position));
-            const QRectF rect = candidate.normalized();
-            if (rect.width() >= 8 / m_pageUserUnit && rect.height() >= 8 / m_pageUserUnit) text.rect = rect;
+            if (text.id != m_focusId || text.locked) continue;
+            const auto corners = rectCorners(text.rect);
+            const auto corner = size_t(m_resizeCorner);
+            const QTransform rotation = textBoxRotation(text);
+            const QTransform inverse = rotation.inverted();
+            const QPointF delta = inverse.map(clampedPdfPoint(position)) - inverse.map(m_gestureStart);
+            if (delta.isNull()) break;
+            TextBox candidate = text;
+            candidate.rect = QRectF(corners[(corner + 2) % corners.size()], corners[corner] + delta).normalized();
+            // Resizing changes the rotation center, so preserve the opposite corner in page coordinates.
+            candidate.rect.moveCenter(rotation.map(candidate.rect.center()));
+            const QRectF allowed = m_pageRect.adjusted(-1e-7, -1e-7, 1e-7, 1e-7);
+            if (candidate.rect.width() >= 8 / m_pageUserUnit && candidate.rect.height() >= 8 / m_pageUserUnit
+                && validTextBoxGeometry(candidate) && allowed.contains(textBoxBounds(candidate)))
+                text.rect = candidate.rect;
+            break;
         }
         rebuildInkCache();
     } else if (m_gesture == Gesture::Marquee || m_gesture == Gesture::TextFrame) {
@@ -1433,7 +1634,9 @@ void InkCanvas::eraseBetween(const QPointF& from, const QPointF& to)
     const bool whole = m_activeEraseMode == EraseMode::WholeStroke;
     QVector<InkStroke> strokes;
     for (const auto& stroke : m_annotations.strokes) {
-        if (whole) {
+        if (stroke.locked) {
+            strokes.append(stroke);
+        } else if (whole) {
             if (!strokeHit(stroke, from, to, radius)) strokes.append(stroke);
         } else {
             strokes.append(erasePartial(stroke, from, to, radius));
@@ -1445,8 +1648,11 @@ void InkCanvas::eraseBetween(const QPointF& from, const QPointF& to)
     }
     m_annotations.strokes = std::move(strokes);
     if (whole) {
-        for (qsizetype index = m_annotations.textBoxes.size(); index > 0; --index)
-            if (rectHit(m_annotations.textBoxes[index - 1].rect, from, to, radius)) m_annotations.textBoxes.removeAt(index - 1);
+        m_annotations.textBoxes.removeIf([&](const TextBox& text) {
+            if (text.locked) return false;
+            const QTransform inverse = textBoxRotation(text).inverted();
+            return rectHit(text.rect, inverse.map(from), inverse.map(to), radius);
+        });
     }
     const bool eraseShapes = whole && !m_annotations.shapes.isEmpty();
     const bool eraseMarkups = m_editTextMarkups && !m_annotations.textMarkups.isEmpty();
@@ -1455,12 +1661,13 @@ void InkCanvas::eraseBetween(const QPointF& from, const QPointF& to)
         const auto bounds = area.boundingRect();
         if (eraseShapes) {
             m_annotations.shapes.removeIf([&](const ShapeAnnotation& shape) {
-                return bounds.intersects(shapeBounds(shape)) && (area.intersects(shapeOutline(shape)) || area.intersects(shapeFill(shape)));
+                return !shape.locked && bounds.intersects(shapeBounds(shape))
+                    && (area.intersects(shapeOutline(shape)) || area.intersects(shapeFill(shape)));
             });
         }
         if (eraseMarkups) {
             m_annotations.textMarkups.removeIf([&](const TextMarkup& markup) {
-                return bounds.intersects(textMarkupBounds(markup)) && area.intersects(textMarkupPath(markup));
+                return !markup.locked && bounds.intersects(textMarkupBounds(markup)) && area.intersects(textMarkupPath(markup));
             });
         }
     }
@@ -1529,25 +1736,28 @@ void InkCanvas::finishSelectionTransform(FinishReason reason)
     const auto before = m_beforeGesture;
     const auto focus = m_focusId;
     const bool scaling = m_gesture == Gesture::ScaleSelection;
-    const bool hasShapes = !m_transformPreview.shapes.isEmpty();
-    const bool hadPreview = hasShapes || !m_transformPreview.strokes.isEmpty();
+    const bool hadPreview = !m_transformPreview.textBoxes.isEmpty() || !m_transformPreview.shapes.isEmpty()
+        || !m_transformPreview.strokes.isEmpty();
     const bool normalRelease = reason == FinishReason::NormalRelease;
     const bool rejected = m_transformRejected;
     const bool changed = normalRelease && !rejected && hadPreview;
     if (changed) {
         qsizetype index = 0;
         for (auto& stroke : m_annotations.strokes) {
-            if (m_selection.contains(stroke.id)) stroke = std::move(m_transformPreview.strokes[index++]);
+            if (selectedForEdit(stroke)) stroke = std::move(m_transformPreview.strokes[index++]);
         }
         index = 0;
         for (auto& shape : m_annotations.shapes) {
-            if (m_selection.contains(shape.id)) shape = std::move(m_transformPreview.shapes[index++]);
+            if (selectedForEdit(shape)) shape = std::move(m_transformPreview.shapes[index++]);
+        }
+        index = 0;
+        for (auto& text : m_annotations.textBoxes) {
+            if (selectedForEdit(text)) text = std::move(m_transformPreview.textBoxes[index++]);
         }
     }
     resetGesture();
     if (changed) {
-        const QString action = hasShapes ? (scaling ? QStringLiteral("shape-scale") : QStringLiteral("shape-rotate"))
-            : (scaling ? QStringLiteral("ink-scale") : QStringLiteral("ink-rotate"));
+        const QString action = scaling ? QStringLiteral("annotation-scale") : QStringLiteral("annotation-rotate");
         commit(before, action, focus, false, Tool::Select);
         return;
     }
@@ -1598,8 +1808,8 @@ void InkCanvas::finishActiveOperation(FinishReason finishReason)
         Q_EMIT selectionChanged();
         if (hasSelectedTextMarkup()) {
             const bool mixed = !movableSelectionBounds(m_annotations).isEmpty();
-            Q_EMIT activity(mixed ? QStringLiteral("拖动只移动笔迹、形状和文字框。正文标记留在原文字上，删除会移除所选批注。")
-                : QStringLiteral("正文标记固定在原文字上。可以删除所选标记。"));
+            Q_EMIT activity(mixed ? QStringLiteral("拖动可移动未锁定的笔迹、形状和文字框。正文标记留在原文字上。")
+                : QStringLiteral("正文标记固定在原文字上。未锁定的标记可修改样式或删除。"));
         }
     }
     resetGesture();
@@ -1675,6 +1885,10 @@ void InkCanvas::beginTextEdit(const QUuid& id, const QRectF& newRect)
         for (const auto& item : m_annotations.textBoxes)
             if (item.id == id) { text = item; found = true; break; }
         if (!found) return;
+        if (text.locked) {
+            Q_EMIT activity(QStringLiteral("文字框已锁定，解锁后可编辑。"));
+            return;
+        }
     } else {
         text.rect = newRect;
         text.fontFamily = m_textFamily;
@@ -1684,6 +1898,7 @@ void InkCanvas::beginTextEdit(const QUuid& id, const QRectF& newRect)
     m_beforeTextEdit = m_annotations;
     m_editTextId = existing ? id : QUuid();
     m_editTextRect = text.rect;
+    m_editingRotatedText = text.rotationDegrees != 0;
     m_editor = new QPlainTextEdit(this);
     m_editor->setAcceptDrops(false);
     m_editor->setTabChangesFocus(false);
@@ -1726,7 +1941,20 @@ void InkCanvas::beginTextEdit(const QUuid& id, const QRectF& newRect)
 void InkCanvas::positionEditor()
 {
     if (!m_editor) return;
-    const QRectF mapped = pdfToWidget().mapRect(m_editTextRect);
+    QRectF mapped = pdfToWidget().mapRect(m_editTextRect);
+    if (m_editingRotatedText) {
+        // Native text input and IME stay upright while the PDF box retains its rotation.
+        const QRectF visible = m_visibleCanvasRect.intersected(rect());
+        if (visible.isValid()) {
+            const QSizeF size = mapped.size().expandedTo(QSizeF(180, 76)).boundedTo(visible.size());
+            const QPointF center = mapped.center();
+            const qreal x = std::clamp(center.x() - size.width() / 2, visible.left(),
+                std::max(visible.left(), visible.right() - size.width()));
+            const qreal y = std::clamp(center.y() - size.height() / 2, visible.top(),
+                std::max(visible.top(), visible.bottom() - size.height()));
+            mapped = QRectF(QPointF(x, y), size);
+        }
+    }
     m_editor->setGeometry(mapped.toAlignedRect());
     QFont font(m_editor->property("textFamily").toString());
     font.setPixelSize(std::max(1, qRound(m_editor->property("textSizePt").toDouble() * m_pageUserUnit * m_zoom)));
@@ -1749,10 +1977,11 @@ void InkCanvas::finishTextEdit(bool cancel)
     if (!cancel) {
         if (existing && empty) {
             for (qsizetype index = m_annotations.textBoxes.size(); index > 0; --index)
-                if (m_annotations.textBoxes[index - 1].id == m_editTextId) m_annotations.textBoxes.removeAt(index - 1);
+                if (m_annotations.textBoxes[index - 1].id == m_editTextId && !m_annotations.textBoxes[index - 1].locked)
+                    m_annotations.textBoxes.removeAt(index - 1);
         } else if (existing) {
             for (auto& text : m_annotations.textBoxes)
-                if (text.id == m_editTextId) { text.text = plain; break; }
+                if (text.id == m_editTextId && !text.locked) { text.text = plain; break; }
         } else if (!empty) {
             TextBox text;
             text.id = editor->property("newTextId").toUuid();
@@ -1767,6 +1996,7 @@ void InkCanvas::finishTextEdit(bool cancel)
     }
     m_editor = nullptr;
     m_editTextId = {};
+    m_editingRotatedText = false;
     m_beforeTextEdit = {};
     editor->removeEventFilter(this);
     editor->hide();
@@ -1872,12 +2102,9 @@ void InkCanvas::contextMenuEvent(QContextMenuEvent* event)
         event->ignore();
         return;
     }
-    const auto* stroke = selectedInkStroke();
-    const auto* shape = selectedShape();
-    const QRectF bounds = shape ? shapeBounds(*shape) : stroke ? inkStrokeBounds(*stroke) : QRectF();
-    if ((!stroke && !shape) || hasActiveGesture() || hasPointerContact() || m_externalPenContact
+    if (!hasEditableSelection() || hasActiveGesture() || hasPointerContact() || m_externalPenContact
         || (!keyboard &&
-            !pdfToWidget().mapRect(bounds).adjusted(-4, -4, 4, 4).contains(event->pos()))) {
+            !pdfToWidget().mapRect(selectionBounds()).adjusted(-4, -4, 4, 4).contains(event->pos()))) {
         event->ignore();
         return;
     }
@@ -2041,12 +2268,11 @@ void InkCanvas::deleteSelection()
 {
     if (m_tool != Tool::Select || !m_editingEnabled || m_selection.isEmpty() || hasActiveGesture()) return;
     const auto before = m_annotations;
-    const auto selected = [this](const auto& annotation) { return m_selection.contains(annotation.id); };
+    const auto selected = [this](const auto& annotation) { return selectedForEdit(annotation); };
     m_annotations.strokes.removeIf(selected);
     m_annotations.shapes.removeIf(selected);
     m_annotations.textBoxes.removeIf(selected);
     if (m_editTextMarkups) m_annotations.textMarkups.removeIf(selected);
-    clearSelection();
     commit(before, QStringLiteral("delete"), {}, false, Tool::Select);
 }
 

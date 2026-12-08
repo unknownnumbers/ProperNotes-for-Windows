@@ -82,6 +82,7 @@ public:
     bool isTextEditing() const;
     void clearSelection();
     bool hasSelectedObjects() const;
+    bool hasCuttableObjects() const;
     ObjectSelection selectedObjects() const;
     QPointF visiblePageCenterPdf(int page) const;
     void selectPageObjects(int page, const QSet<QUuid>& ids);

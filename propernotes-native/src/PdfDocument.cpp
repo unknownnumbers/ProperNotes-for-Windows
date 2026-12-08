@@ -56,6 +56,7 @@ constexpr int TextFormatVersion = 2;
 constexpr int MarkupFormatVersion = 3;
 constexpr int HighlighterFormatVersion = 4;
 constexpr int ShapeFormatVersion = 5;
+constexpr int ObjectEditFormatVersion = 6;
 constexpr qint64 MaxFileBytes = 512LL * 1024 * 1024;
 constexpr qsizetype MaxMetadataBytes = 64 * 1024 * 1024;
 constexpr qsizetype MaxTotalPoints = 2'000'000;
@@ -194,12 +195,20 @@ bool finiteCoordinate(double value)
 bool supportedEditVersion(double version)
 {
     return version == InkFormatVersion || version == TextFormatVersion
-        || version == MarkupFormatVersion || version == HighlighterFormatVersion || version == ShapeFormatVersion;
+        || version == MarkupFormatVersion || version == HighlighterFormatVersion || version == ShapeFormatVersion
+        || version == ObjectEditFormatVersion;
 }
 
 int strokeFormatVersion(const InkStroke& stroke)
 {
     return stroke.kind == InkStrokeKind::Highlighter ? HighlighterFormatVersion : InkFormatVersion;
+}
+
+int annotationFlags(bool locked)
+{
+    using pdf::PDFAnnotation;
+    return int(PDFAnnotation::Print)
+        | (locked ? (int(PDFAnnotation::Locked) | int(PDFAnnotation::LockedContents)) : 0);
 }
 
 void validateStroke(const InkStroke& stroke)
@@ -238,12 +247,7 @@ QByteArray strokeDigest(const InkStroke& stroke)
 
 void validateTextBox(const TextBox& box)
 {
-    if (box.id.isNull() || !box.color.isValid() || !box.rect.isValid()
-        || !finiteCoordinate(box.rect.left()) || !finiteCoordinate(box.rect.top())
-        || !finiteCoordinate(box.rect.right()) || !finiteCoordinate(box.rect.bottom())
-        || box.rect.width() < 0.1 || box.rect.height() < 0.1
-        || box.rect.width() > 100'000 || box.rect.height() > 100'000
-        || !std::isfinite(box.fontSizePt) || box.fontSizePt < 1 || box.fontSizePt > 1000
+    if (box.id.isNull() || !box.color.isValid() || !validTextBoxGeometry(box)
         || box.fontFamily.trimmed().isEmpty() || box.fontFamily.size() > 256
         || box.text.size() > MaxTextLength || box.text.contains(QChar::Null)
         || box.fontFamily.contains(QChar::Null))
@@ -269,10 +273,13 @@ void validateTextBox(const TextBox& box)
 
 QJsonObject textBoxJson(const TextBox& box)
 {
-    return QJsonObject { { "id", box.id.toString(QUuid::WithoutBraces) },
+    QJsonObject result { { "id", box.id.toString(QUuid::WithoutBraces) },
         { "rect", QJsonArray { box.rect.x(), box.rect.y(), box.rect.width(), box.rect.height() } },
         { "text", box.text }, { "fontFamily", box.fontFamily },
         { "fontSizePt", box.fontSizePt }, { "color", box.color.name(QColor::HexArgb) } };
+    if (box.rotationDegrees != 0)
+        result.insert("rotationDegrees", box.rotationDegrees);
+    return result;
 }
 
 QByteArray textBoxDigest(const TextBox& box)
@@ -337,14 +344,25 @@ struct MarkupBudget {
     }
 };
 
-TextMarkup parseTextMarkup(const QJsonValue& value)
+bool parseObjectLock(const QJsonObject& object, int version)
+{
+    const auto value = object.value("locked");
+    if (value.isUndefined()) return false;
+    if (version < ObjectEditFormatVersion || !value.isBool() || !value.toBool())
+        fail(QStringLiteral("原生批注的锁定字段无效。"));
+    return true;
+}
+
+TextMarkup parseTextMarkup(const QJsonValue& value, int version)
 {
     const auto object = value.toObject();
-    if (!value.isObject() || object.size() != 4 || !object.value("id").isString()
+    const bool locked = parseObjectLock(object, version);
+    if (!value.isObject() || object.size() != 4 + int(locked) || !object.value("id").isString()
         || !object.value("kind").isString() || !object.value("color").isString()
         || !object.value("quads").isArray())
         fail(QStringLiteral("原生正文标记字段未知或缺失。"));
     TextMarkup markup;
+    markup.locked = locked;
     markup.id = QUuid(object.value("id").toString());
     const QByteArray subtype = object.value("kind").toString().toLatin1();
     if (subtype == "Highlight")
@@ -409,10 +427,11 @@ QByteArray shapeDigest(const ShapeAnnotation& shape)
     return sha256(QJsonDocument(shapeJson(shape)).toJson(QJsonDocument::Compact)).toHex();
 }
 
-ShapeAnnotation parseShape(const QJsonValue& value)
+ShapeAnnotation parseShape(const QJsonValue& value, int version)
 {
     const auto object = value.toObject();
-    if (object.size() != 8 || !object.value("id").isString() || !object.value("kind").isString()
+    const bool locked = parseObjectLock(object, version);
+    if (object.size() != 8 + int(locked) || !object.value("id").isString() || !object.value("kind").isString()
         || !object.value("rotationDegrees").isDouble() || !object.value("widthPt").isDouble()
         || !object.value("strokeColor").isString() || !object.value("fillColor").isString())
         fail(QStringLiteral("原生形状字段未知或缺失。"));
@@ -423,6 +442,7 @@ ShapeAnnotation parseShape(const QJsonValue& value)
         return QPointF(point[0].toDouble(), point[1].toDouble());
     };
     ShapeAnnotation shape;
+    shape.locked = locked;
     shape.id = QUuid(object.value("id").toString());
     const QString kind = object.value("kind").toString();
     if (kind == QStringLiteral("line")) shape.kind = ShapeKind::Line;
@@ -452,40 +472,60 @@ struct ShapeBudget {
     }
 };
 
+bool pageHasLockedObject(const PageAnnotations& page)
+{
+    const auto anyLocked = [](const auto& objects) {
+        return std::any_of(objects.cbegin(), objects.cend(), [](const auto& object) { return object.locked; });
+    };
+    return anyLocked(page.strokes) || anyLocked(page.textBoxes) || anyLocked(page.textMarkups) || anyLocked(page.shapes);
+}
+
 int formatVersionFor(const QVector<PageAnnotations>& pages)
 {
-    bool hasMarkup = false;
-    bool hasHighlighter = false;
+    int version = TextFormatVersion;
     for (const auto& page : pages) {
-        if (!page.shapes.isEmpty()) return ShapeFormatVersion;
-        hasHighlighter |= std::any_of(page.strokes.cbegin(), page.strokes.cend(), [](const InkStroke& stroke) {
+        if (pageHasLockedObject(page)
+            || std::any_of(page.textBoxes.cbegin(), page.textBoxes.cend(), [](const TextBox& box) {
+                return box.rotationDegrees != 0;
+            }))
+            return ObjectEditFormatVersion;
+        if (!page.shapes.isEmpty()) version = ShapeFormatVersion;
+        if (version < HighlighterFormatVersion && std::any_of(page.strokes.cbegin(), page.strokes.cend(), [](const InkStroke& stroke) {
             return stroke.kind == InkStrokeKind::Highlighter;
-        });
-        hasMarkup |= !page.textMarkups.isEmpty();
+        }))
+            version = HighlighterFormatVersion;
+        if (version < MarkupFormatVersion && !page.textMarkups.isEmpty()) version = MarkupFormatVersion;
     }
-    if (hasHighlighter) return HighlighterFormatVersion;
-    return hasMarkup ? MarkupFormatVersion : TextFormatVersion;
+    return version;
+}
+
+// Lock is bound by the catalog's data hash and the PDF annotation flags.
+// Keep it out of appearance digests so locking does not rerasterize text.
+QJsonObject withObjectLock(QJsonObject object, bool locked)
+{
+    if (locked) object.insert("locked", true);
+    return object;
 }
 
 QJsonObject pageJson(const PageAnnotations& page, int version)
 {
     QJsonArray strokes;
     for (const auto& stroke : page.strokes)
-        strokes.append(strokeJson(stroke));
+        strokes.append(withObjectLock(strokeJson(stroke), stroke.locked));
     QJsonArray textBoxes;
     for (const auto& box : page.textBoxes)
-        textBoxes.append(textBoxJson(box));
+        textBoxes.append(withObjectLock(textBoxJson(box), box.locked));
     QJsonObject result { { "strokes", strokes }, { "textBoxes", textBoxes } };
     if (version >= MarkupFormatVersion) {
         QJsonArray textMarkups;
         for (const auto& markup : page.textMarkups)
-            textMarkups.append(textMarkupJson(markup));
+            textMarkups.append(withObjectLock(textMarkupJson(markup), markup.locked));
         result.insert("textMarkups", textMarkups);
     }
     if (version >= ShapeFormatVersion) {
         QJsonArray shapes;
         for (const auto& shape : page.shapes)
-            shapes.append(shapeJson(shape));
+            shapes.append(withObjectLock(shapeJson(shape), shape.locked));
         result.insert("shapes", shapes);
     }
     return result;
@@ -566,11 +606,13 @@ QVector<PageAnnotations> parseEditData(const QByteArray& bytes, int pageCount, i
             if (!value.isObject())
                 fail(QStringLiteral("原生笔迹记录无效."));
             const QJsonObject object = value.toObject();
+            const bool locked = parseObjectLock(object, version);
             const bool highlighted = version >= HighlighterFormatVersion
                 && object.value("kind").toString() == QStringLiteral("highlighter");
-            if (object.size() != (highlighted ? 5 : 4) || (!highlighted && object.contains("kind")))
+            if (object.size() != 4 + int(highlighted) + int(locked) || (!highlighted && object.contains("kind")))
                 fail(QStringLiteral("原生笔迹含未知字段, 不允许丢弃未知编辑数据."));
             InkStroke stroke;
+            stroke.locked = locked;
             if (highlighted) {
                 stroke.kind = InkStrokeKind::Highlighter;
                 hasHighlighter = true;
@@ -600,7 +642,12 @@ QVector<PageAnnotations> parseEditData(const QByteArray& bytes, int pageCount, i
             if (!value.isObject())
                 fail(QStringLiteral("原生文字框对象无效."));
             const auto object = value.toObject();
-            if (object.size() != 6 || !object.value("id").isString()
+            const bool locked = parseObjectLock(object, version);
+            const auto rotation = object.value("rotationDegrees");
+            const bool rotated = !rotation.isUndefined();
+            if (rotated && (version < ObjectEditFormatVersion || !rotation.isDouble() || rotation.toDouble() == 0))
+                fail(QStringLiteral("原生文字框旋转字段无效。"));
+            if (object.size() != 6 + int(locked) + int(rotated) || !object.value("id").isString()
                 || !object.value("text").isString() || !object.value("fontFamily").isString()
                 || !object.value("color").isString() || !object.value("fontSizePt").isDouble()
                 || !object.value("rect").isArray())
@@ -610,6 +657,8 @@ QVector<PageAnnotations> parseEditData(const QByteArray& bytes, int pageCount, i
                 || !rect[2].isDouble() || !rect[3].isDouble())
                 fail(QStringLiteral("原生文字框坐标无效."));
             TextBox box;
+            box.locked = locked;
+            box.rotationDegrees = rotation.toDouble();
             box.id = QUuid(object.value("id").toString());
             box.rect = QRectF(rect[0].toDouble(), rect[1].toDouble(), rect[2].toDouble(), rect[3].toDouble());
             box.text = object.value("text").toString();
@@ -625,12 +674,12 @@ QVector<PageAnnotations> parseEditData(const QByteArray& bytes, int pageCount, i
             result[p].textBoxes.append(std::move(box));
         }
         for (const auto& value : textMarkups) {
-            auto markup = parseTextMarkup(value);
+            auto markup = parseTextMarkup(value, version);
             markupBudget.add(markup, ids);
             result[p].textMarkups.append(std::move(markup));
         }
         for (const auto& value : shapes) {
-            auto shape = parseShape(value);
+            auto shape = parseShape(value, version);
             shapeBudget.add(shape, ids);
             result[p].shapes.append(std::move(shape));
         }
@@ -639,6 +688,8 @@ QVector<PageAnnotations> parseEditData(const QByteArray& bytes, int pageCount, i
         fail(QStringLiteral("原生荧光笔数据不完整，不允许丢弃未知批注。"));
     if (version == ShapeFormatVersion && shapeBudget.count == 0)
         fail(QStringLiteral("原生形状数据不完整，不允许丢弃未知批注。"));
+    if (version == ObjectEditFormatVersion && formatVersionFor(result) != ObjectEditFormatVersion)
+        fail(QStringLiteral("原生批注锁定或文字框旋转数据不完整。"));
     if (version != InkFormatVersion) {
         if (root.size() != 4 || !root.value("textAppearances").isObject())
             fail(QStringLiteral("原生外观索引缺失或含未知数据."));
@@ -674,27 +725,27 @@ QByteArray appearanceContent(const InkStroke& stroke, const QRectF& box);
 QByteArray pdfPathNumber(double value);
 bool textAnnotationMatches(const pdf::PDFDocument& document, const Dictionary& annotation,
                            const TextBox& box, const QByteArray& expectedAppearanceHash,
-                           QVector<Reference>& ownedResources);
+                           QVector<Reference>& ownedResources, bool verifyFlags);
 bool markupAnnotationMatches(const pdf::PDFDocument& document, const Dictionary& annotation,
                              const TextMarkup& markup, Reference pageReference);
 bool shapeAnnotationMatches(const pdf::PDFDocument& document, const Dictionary& annotation,
                             const ShapeAnnotation& shape, Reference pageReference);
 
 bool annotationMatches(const pdf::PDFDocument& document, const Dictionary& annotation,
-                       const InkStroke& stroke, Reference pageReference)
+                       const InkStroke& stroke, Reference pageReference, bool verifyFlags)
 {
     const bool highlighted = stroke.kind == InkStrokeKind::Highlighter;
     if (stringValue(document, annotation.get("Subtype")) != "Ink"
         || numberValue(document, annotation.get("PNVersion")) != strokeFormatVersion(stroke)
         || stringValue(document, annotation.get("NM")) != QByteArray(IdPrefix) + stroke.id.toByteArray(QUuid::WithoutBraces)
-        || stringValue(document, annotation.get("PNStrokeSHA256")) != strokeDigest(stroke))
+        || stringValue(document, annotation.get("PNStrokeSHA256")) != strokeDigest(stroke)
+        || ((highlighted || verifyFlags) && numberValue(document, annotation.get("F")) != annotationFlags(stroke.locked)))
         return false;
     if (highlighted) {
         const auto& page = annotation.get("P");
         const double opacity = numberValue(document, annotation.get("CA"));
         if (stringValue(document, annotation.get("Type")) != "Annot"
             || !page.isReference() || page.getReference() != pageReference
-            || numberValue(document, annotation.get("F")) != 4
             || !std::isfinite(opacity) || std::abs(opacity - stroke.color.alphaF()) > PdfRealWriteTolerance
             || !annotation.get("AS").isNull() || !annotation.get("OC").isNull() || !annotation.get("IRT").isNull())
             return false;
@@ -837,6 +888,7 @@ LoadedState loadState(const QByteArray& bytes)
         if (!supportedEditVersion(versionValue))
             fail(QStringLiteral("原生编辑数据版本未知, 仅可阅读."));
         const int version = int(versionValue);
+        const bool verifyFlags = version >= ObjectEditFormatVersion;
         const auto& data = state.base.getObject(native.getDictionary()->get("Data"));
         if (!data.isStream())
             fail(QStringLiteral("原生编辑数据流缺失, 仅可阅读."));
@@ -898,10 +950,10 @@ LoadedState loadState(const QByteArray& bytes)
                             matches = markupAnnotationMatches(state.base, *annotation, *markup, page->getPageReference());
                     } else if (isText) {
                         matches = expectedText.contains(id) && textAnnotationMatches(state.base, *annotation,
-                            expectedText.value(id), textAppearanceHashes.value(id), resources);
+                            expectedText.value(id), textAppearanceHashes.value(id), resources, verifyFlags);
                     } else {
                         matches = expected.contains(id) && annotationMatches(state.base, *annotation,
-                            expected.value(id), page->getPageReference());
+                            expected.value(id), page->getPageReference(), verifyFlags);
                     }
                 }
                 if (!matches)
@@ -1093,6 +1145,18 @@ QSize textRasterSize(const TextBox& box)
 
 QByteArray textAppearanceContent(const TextBox& box)
 {
+    if (box.rotationDegrees != 0) {
+        // The image retains the original line wrapping. Map its unit square
+        // into the rotated rectangle within the form's axis-aligned BBox.
+        const QTransform rotation = textBoxRotation(box);
+        const QPointF horizontal(rotation.m11() * box.rect.width(), rotation.m12() * box.rect.width());
+        const QPointF vertical(rotation.m21() * box.rect.height(), rotation.m22() * box.rect.height());
+        const QPointF offset(-std::min(qreal(0), horizontal.x()) - std::min(qreal(0), vertical.x()),
+                            -std::min(qreal(0), horizontal.y()) - std::min(qreal(0), vertical.y()));
+        return "q\n" + pdfPathNumber(horizontal.x()) + ' ' + pdfPathNumber(horizontal.y()) + ' '
+            + pdfPathNumber(vertical.x()) + ' ' + pdfPathNumber(vertical.y()) + ' '
+            + pdfPathNumber(offset.x()) + ' ' + pdfPathNumber(offset.y()) + " cm\n/PNTextImage Do\nQ\n";
+    }
     return "q\n" + real(box.rect.width()) + " 0 0 " + real(box.rect.height())
         + " 0 0 cm\n/PNTextImage Do\nQ\n";
 }
@@ -1130,7 +1194,9 @@ CreatedTextAppearance createTextAppearance(pdf::PDFDocumentBuilder& builder, con
     const qreal sy = qreal(size.height()) / box.rect.height();
     painter.setWorldTransform(QTransform(sx, 0, 0, -sy,
         -box.rect.left() * sx, box.rect.bottom() * sy));
-    paintTextBox(painter, box);
+    TextBox localBox = box;
+    localBox.rotationDegrees = 0;
+    paintTextBox(painter, localBox);
     painter.end();
     image = image.convertToFormat(QImage::Format_ARGB32);
     QByteArray rgb(size.width() * size.height() * 3, Qt::Uninitialized);
@@ -1182,7 +1248,8 @@ CreatedTextAppearance createTextAppearance(pdf::PDFDocumentBuilder& builder, con
     put(form, "Type", Object::createName(QByteArray("XObject")));
     put(form, "Subtype", Object::createName(QByteArray("Form")));
     put(form, "FormType", Object::createInteger(1));
-    put(form, "BBox", arrayOf({ 0, 0, box.rect.width(), box.rect.height() }));
+    const QRectF bounds = textBoxBounds(box);
+    put(form, "BBox", arrayOf({ 0, 0, bounds.width(), bounds.height() }));
     put(form, "Matrix", arrayOf({ 1, 0, 0, 1, 0, 0 }));
     put(form, "Resources", Object::createDictionary(std::move(resources)));
     return { streamObject(std::move(form), textAppearanceContent(box)),
@@ -1217,7 +1284,7 @@ bool markupAnnotationMatches(const pdf::PDFDocument& document, const Dictionary&
         || stringValue(document, annotation.get("PNMarkupID")) != id
         || stringValue(document, annotation.get("PNMarkupSHA256")) != textMarkupDigest(markup)
         || !page.isReference() || page.getReference() != pageReference
-        || numberValue(document, annotation.get("F")) != 4
+        || numberValue(document, annotation.get("F")) != annotationFlags(markup.locked)
         || !annotation.get("AS").isNull() || !annotation.get("OC").isNull() || !annotation.get("IRT").isNull()
         || !matchesNumbers(document, annotation.get("Rect"), { box.left(), box.top(), box.right(), box.bottom() })
         || !matchesNumbers(document, annotation.get("C"), { markup.color.redF(), markup.color.greenF(), markup.color.blueF() }))
@@ -1284,7 +1351,8 @@ bool shapeAnnotationMatches(const pdf::PDFDocument& document, const Dictionary& 
         || stringValue(document, annotation.get("PNShapeID")) != id
         || stringValue(document, annotation.get("PNShapeSHA256")) != shapeDigest(shape)
         || !page.isReference() || page.getReference() != pageReference
-        || numberValue(document, annotation.get("F")) != 4 || numberValue(document, annotation.get("CA")) != 1
+        || numberValue(document, annotation.get("F")) != annotationFlags(shape.locked)
+        || numberValue(document, annotation.get("CA")) != 1
         || !matchesNumbers(document, annotation.get("Rect"), { box.left(), box.top(), box.right(), box.bottom() })
         || !matchesNumbers(document, annotation.get("C"), { stroke.redF(), stroke.greenF(), stroke.blueF() })
         || !matchesNumbers(document, annotation.get("Border"), { 0, 0, shape.style.widthPt }))
@@ -1357,8 +1425,9 @@ bool shapeAnnotationMatches(const pdf::PDFDocument& document, const Dictionary& 
 
 bool textAnnotationMatches(const pdf::PDFDocument& document, const Dictionary& annotation,
                            const TextBox& box, const QByteArray& expectedAppearanceHash,
-                           QVector<Reference>& ownedResources)
+                           QVector<Reference>& ownedResources, bool verifyFlags)
 {
+    const QRectF bounds = textBoxBounds(box);
     if (stringValue(document, annotation.get("Subtype")) != "FreeText"
         || numberValue(document, annotation.get("PNVersion")) != TextFormatVersion
         || stringValue(document, annotation.get("NM")) != QByteArray(TextIdPrefix) + box.id.toByteArray(QUuid::WithoutBraces)
@@ -1368,8 +1437,9 @@ bool textAnnotationMatches(const pdf::PDFDocument& document, const Dictionary& a
         || stringValue(document, annotation.get("DA")) != textDefaultAppearance(box)
         || !annotation.get("RC").isNull()
         || numberValue(document, annotation.get("CA")) != 1
+        || (verifyFlags && numberValue(document, annotation.get("F")) != annotationFlags(box.locked))
         || !matchesNumbers(document, annotation.get("Rect"),
-            { box.rect.left(), box.rect.top(), box.rect.right(), box.rect.bottom() }))
+            { bounds.left(), bounds.top(), bounds.right(), bounds.bottom() }))
         return false;
     const auto* ap = document.getDictionaryFromObject(annotation.get("AP"));
     if (!ap || !ap->get("N").isReference())
@@ -1383,7 +1453,7 @@ bool textAnnotationMatches(const pdf::PDFDocument& document, const Dictionary& a
         || numberValue(document, form->get("FormType")) != 1
         || !hasOnlyKeys(*form, { "Type", "Subtype", "FormType", "BBox", "Matrix", "Resources", "Length" })
         || !form->get("Filter").isNull() || !form->get("Group").isNull()
-        || !matchesNumbers(document, form->get("BBox"), { 0, 0, box.rect.width(), box.rect.height() })
+        || !matchesNumbers(document, form->get("BBox"), { 0, 0, bounds.width(), bounds.height() })
         || !matchesNumbers(document, form->get("Matrix"), { 1, 0, 0, 1, 0, 0 })
         || *appearance.getStream()->getContent() != textAppearanceContent(box))
         return false;
@@ -1434,8 +1504,12 @@ pdf::PDFDocument withAnnotations(const LoadedState& state)
     const int dataVersion = formatVersionFor(state.pages);
     auto pdfVersion = state.base.getInfo()->version;
     // Squiggly, Multiply and translucent appearances require PDF 1.4.
-    if (dataVersion >= MarkupFormatVersion && (pdfVersion.major < 1 || (pdfVersion.major == 1 && pdfVersion.minor < 4)))
-        pdfVersion = pdf::PDFVersion(1, 4);
+    // The LockedContents annotation flag was introduced in PDF 1.7.
+    const bool hasLocks = dataVersion == ObjectEditFormatVersion
+        && std::any_of(state.pages.cbegin(), state.pages.cend(), pageHasLockedObject);
+    const int minimumMinor = hasLocks ? 7 : dataVersion >= MarkupFormatVersion ? 4 : 0;
+    if (minimumMinor && (pdfVersion.major < 1 || (pdfVersion.major == 1 && pdfVersion.minor < minimumMinor)))
+        pdfVersion = pdf::PDFVersion(1, minimumMinor);
     pdf::PDFDocumentBuilder builder(state.base.getStorage(), pdfVersion);
     const auto* catalog = catalogDictionary(state.base);
     QHash<QUuid, QByteArray> textAppearanceHashes;
@@ -1477,7 +1551,7 @@ pdf::PDFDocument withAnnotations(const LoadedState& state)
             put(annotation, "Subtype", Object::createName(markupSubtype(markup.kind)));
             put(annotation, "Rect", arrayOf({ box.left(), box.top(), box.right(), box.bottom() }));
             put(annotation, "P", Object::createReference(page->getPageReference()));
-            put(annotation, "F", Object::createInteger(4));
+            put(annotation, "F", Object::createInteger(annotationFlags(markup.locked)));
             put(annotation, "C", arrayOf({ markup.color.redF(), markup.color.greenF(), markup.color.blueF() }));
             put(annotation, "CA", Object::createReal(markup.color.alphaF()));
             put(annotation, "QuadPoints", Object::createArray(std::move(quadPoints)));
@@ -1522,7 +1596,7 @@ pdf::PDFDocument withAnnotations(const LoadedState& state)
             put(annotation, "Subtype", Object::createName(QByteArray("Ink")));
             put(annotation, "Rect", arrayOf({ box.left(), box.top(), box.right(), box.bottom() }));
             put(annotation, "P", Object::createReference(page->getPageReference()));
-            put(annotation, "F", Object::createInteger(4));
+            put(annotation, "F", Object::createInteger(annotationFlags(stroke.locked)));
             put(annotation, "C", arrayOf({ stroke.color.redF(), stroke.color.greenF(), stroke.color.blueF() }));
             put(annotation, "CA", Object::createReal(stroke.color.alphaF()));
             put(annotation, "Border", arrayOf({ 0, 0, stroke.widthPt }));
@@ -1565,7 +1639,7 @@ pdf::PDFDocument withAnnotations(const LoadedState& state)
             put(annotation, "Subtype", Object::createName(shapeSubtype(shape.kind)));
             put(annotation, "Rect", arrayOf({ box.left(), box.top(), box.right(), box.bottom() }));
             put(annotation, "P", Object::createReference(page->getPageReference()));
-            put(annotation, "F", Object::createInteger(4));
+            put(annotation, "F", Object::createInteger(annotationFlags(shape.locked)));
             put(annotation, "C", arrayOf({ stroke.redF(), stroke.greenF(), stroke.blueF() }));
             put(annotation, "CA", Object::createReal(1)); // Stroke and fill have independent alpha in the AP.
             put(annotation, "Border", arrayOf({ 0, 0, shape.style.widthPt }));
@@ -1606,6 +1680,7 @@ pdf::PDFDocument withAnnotations(const LoadedState& state)
         }
         for (const auto& box : state.pages[p].textBoxes) {
             validateTextBox(box);
+            const QRectF bounds = textBoxBounds(box);
             const auto found = state.owned.constFind(box.id);
             const auto* previous = found == state.owned.cend() ? nullptr
                 : state.base.getDictionaryFromObject(Object::createReference(found.value().annotation));
@@ -1629,9 +1704,9 @@ pdf::PDFDocument withAnnotations(const LoadedState& state)
             DictBuilder annotation = previous ? DictBuilder(*previous) : DictBuilder();
             put(annotation, "Type", Object::createName(QByteArray("Annot")));
             put(annotation, "Subtype", Object::createName(QByteArray("FreeText")));
-            put(annotation, "Rect", arrayOf({ box.rect.left(), box.rect.top(), box.rect.right(), box.rect.bottom() }));
+            put(annotation, "Rect", arrayOf({ bounds.left(), bounds.top(), bounds.right(), bounds.bottom() }));
             put(annotation, "P", Object::createReference(page->getPageReference()));
-            put(annotation, "F", Object::createInteger(4));
+            put(annotation, "F", Object::createInteger(annotationFlags(box.locked)));
             put(annotation, "CA", Object::createReal(1)); // Alpha is baked into the raster mask once.
             put(annotation, "Contents", Object::createString(pdfUnicodeString(box.text)));
             put(annotation, "DA", Object::createString(textDefaultAppearance(box)));

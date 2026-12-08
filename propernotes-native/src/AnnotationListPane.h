@@ -37,6 +37,7 @@ private:
         QUuid id;
         Kind kind = Kind::Pen;
         QString snippet;
+        bool locked = false;
     };
     static QString kindName(Kind kind);
     static QVector<Entry> pageEntries(int page, const PageAnnotations& annotations);

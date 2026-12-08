@@ -66,8 +66,8 @@ bool modelFits(const QMap<int, PageAnnotations>& pages, QString& error)
         }
         for (const auto& text : page.textBoxes) {
             if (text.id.isNull() || ids.contains(text.id) || text.text.size() > 100000 || text.text.contains(QChar::Null) ||
-                !text.rect.isValid() || !std::isfinite(text.rect.x()) || !std::isfinite(text.rect.y()) ||
-                !std::isfinite(text.rect.width()) || !std::isfinite(text.rect.height())) {
+                !validTextBoxGeometry(text) || !text.color.isValid() || text.fontFamily.trimmed().isEmpty() ||
+                text.fontFamily.size() > 256 || text.fontFamily.contains(QChar::Null)) {
                 error = QStringLiteral("文字框数据超出当前支持范围，本次编辑未应用。"); return false;
             }
             ids.insert(text.id); characters += text.text.size();
@@ -104,7 +104,7 @@ bool modelFits(const QMap<int, PageAnnotations>& pages, QString& error)
 QRectF focusBounds(const PageAnnotations& page, const QUuid& id)
 {
     for (const auto& stroke : page.strokes) if (stroke.id == id) return inkStrokeOutline(stroke).boundingRect();
-    for (const auto& text : page.textBoxes) if (text.id == id) return text.rect;
+    for (const auto& text : page.textBoxes) if (text.id == id) return textBoxBounds(text);
     for (const auto& markup : page.textMarkups) if (markup.id == id) return textMarkupBounds(markup);
     for (const auto& shape : page.shapes) if (shape.id == id) return shapeBounds(shape);
     return {};
@@ -202,7 +202,7 @@ void MainWindow::editHistory(bool redo)
             QSet<QUuid> currentText;
             for (const auto& text : value.textBoxes) currentText.insert(text.id);
             for (const auto& text : removed.textBoxes) {
-                if (!currentText.contains(text.id)) { focus = text.rect; break; }
+                if (!currentText.contains(text.id)) { focus = textBoxBounds(text); break; }
             }
         }
         if (focus.isEmpty()) {
@@ -248,7 +248,7 @@ void MainWindow::updateObjectClipboardUi()
 {
     const bool usable = canUseObjectClipboard();
     const bool selected = usable && m_view->hasSelectedObjects();
-    m_cutObjectsAction->setEnabled(selected);
+    m_cutObjectsAction->setEnabled(selected && m_view->hasCuttableObjects());
     m_copyObjectsAction->setEnabled(selected);
     m_pasteObjectsAction->setVisible(m_tool == InkCanvas::Tool::Select);
     m_pasteObjectsAction->setEnabled(usable && objectClipboardAvailable());
@@ -258,6 +258,12 @@ void MainWindow::copySelectedObjects(bool cut)
 {
     if (!canUseObjectClipboard() || m_view->hasActiveGesture() || m_activeTab < 0 || m_activeTab >= m_tabs.size()) return;
     auto selection = m_view->selectedObjects();
+    if (cut) {
+        const auto locked = [](const auto& object) { return object.locked; };
+        selection.strokes.removeIf(locked);
+        selection.textBoxes.removeIf(locked);
+        selection.shapes.removeIf(locked);
+    }
     const qsizetype count = selection.strokes.size() + selection.textBoxes.size() + selection.shapes.size();
     if (!count || selection.page < 0 || selection.page >= m_geometry.size()) return;
 
@@ -268,7 +274,7 @@ void MainWindow::copySelectedObjects(bool cut)
         for (const auto& box : std::as_const(selection.textBoxes)) ids.insert(box.id);
         for (const auto& shape : std::as_const(selection.shapes)) ids.insert(shape.id);
         auto after = before;
-        const auto isSelected = [&ids](const auto& annotation) { return ids.contains(annotation.id); };
+        const auto isSelected = [&ids](const auto& annotation) { return !annotation.locked && ids.contains(annotation.id); };
         if (after.strokes.removeIf(isSelected) != selection.strokes.size() ||
             after.textBoxes.removeIf(isSelected) != selection.textBoxes.size() ||
             after.shapes.removeIf(isSelected) != selection.shapes.size()) return;
@@ -326,12 +332,13 @@ void MainWindow::pasteObjects()
         const QSizeF size = box.rect.size() * sizeScale;
         box.rect = QRectF(center - QPointF(size.width() / 2, size.height() / 2), size);
         box.fontSizePt *= sizeScale;
+        box.rotationDegrees = std::remainder(box.rotationDegrees + pageRotation, qreal(360));
         if (!(size.width() >= 0.1 && size.width() <= 100'000 && size.height() >= 0.1 && size.height() <= 100'000 &&
               box.fontSizePt >= 1 && box.fontSizePt <= 1000)) {
             statusBar()->showMessage(QStringLiteral("换算后的文字框尺寸或字号超出当前页可编辑范围。剪贴板仍保留原批注。"), 6500);
             return;
         }
-        bounds = bounds.united(box.rect);
+        bounds = bounds.united(textBoxBounds(box));
     }
     for (auto& shape : shapes) {
         const QPointF center = shapeCenter(shape);
@@ -363,6 +370,7 @@ void MainWindow::pasteObjects()
     QSet<QUuid> ids;
     for (auto& stroke : strokes) {
         stroke.id = QUuid::createUuid();
+        stroke.locked = false;
         ids.insert(stroke.id);
         for (auto& point : stroke.points) {
             point.position += offset;
@@ -374,11 +382,12 @@ void MainWindow::pasteObjects()
     }
     for (auto& box : boxes) {
         box.rect.translate(offset);
-        if (!positionFits(box.rect.topLeft()) || !positionFits(box.rect.bottomRight())) {
+        if (!validTextBoxGeometry(box)) {
             statusBar()->showMessage(QStringLiteral("粘贴位置超出 PDF 坐标范围。"), 6500);
             return;
         }
         box.id = QUuid::createUuid();
+        box.locked = false;
         ids.insert(box.id);
     }
     for (auto& shape : shapes) {
@@ -389,6 +398,7 @@ void MainWindow::pasteObjects()
             return;
         }
         shape.id = QUuid::createUuid();
+        shape.locked = false;
         ids.insert(shape.id);
     }
 

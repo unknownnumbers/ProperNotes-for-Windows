@@ -42,6 +42,7 @@ struct InkStroke {
     qreal widthPt = 2.0;
     QVector<InkPoint> points;
     InkStrokeKind kind = InkStrokeKind::Pen;
+    bool locked = false;
 };
 
 // Rect uses canonical PDF coordinates (Y increases upwards). Text starts at
@@ -54,6 +55,8 @@ struct TextBox {
     QString fontFamily = QStringLiteral("Segoe UI");
     qreal fontSizePt = 12.0;
     QColor color = QColor(25, 55, 95);
+    qreal rotationDegrees = 0;
+    bool locked = false;
 };
 
 enum class TextMarkupKind { Highlight, Underline, StrikeOut, Squiggly };
@@ -74,6 +77,7 @@ struct TextMarkup {
     TextMarkupKind kind = TextMarkupKind::Highlight;
     QColor color = QColor(255, 224, 64, 136);
     QVector<TextMarkupQuad> quads;
+    bool locked = false;
 
     bool operator==(const TextMarkup&) const = default;
 };
@@ -100,6 +104,7 @@ struct ShapeAnnotation {
     QPointF end;
     qreal rotationDegrees = 0;
     ShapeStyle style;
+    bool locked = false;
 
     bool operator==(const ShapeAnnotation&) const = default;
 };
@@ -118,12 +123,13 @@ inline bool operator==(const InkPoint& a, const InkPoint& b)
 inline bool operator==(const InkStroke& a, const InkStroke& b)
 {
     return a.id == b.id && a.color == b.color && a.widthPt == b.widthPt
-        && a.points == b.points && a.kind == b.kind;
+        && a.points == b.points && a.kind == b.kind && a.locked == b.locked;
 }
 inline bool operator==(const TextBox& a, const TextBox& b)
 {
     return a.id == b.id && a.rect == b.rect && a.text == b.text
-        && a.fontFamily == b.fontFamily && a.fontSizePt == b.fontSizePt && a.color == b.color;
+        && a.fontFamily == b.fontFamily && a.fontSizePt == b.fontSizePt && a.color == b.color
+        && a.rotationDegrees == b.rotationDegrees && a.locked == b.locked;
 }
 inline bool operator==(const PageAnnotations& a, const PageAnnotations& b)
 { return a.strokes == b.strokes && a.textBoxes == b.textBoxes && a.textMarkups == b.textMarkups && a.shapes == b.shapes; }
@@ -398,6 +404,36 @@ inline void paintTextMarkup(QPainter& painter, const TextMarkup& markup)
     painter.restore();
 }
 
+inline QTransform textBoxRotation(const TextBox& box)
+{
+    if (box.rotationDegrees == 0) return {};
+    const QPointF center = box.rect.center();
+    QTransform transform;
+    transform.translate(center.x(), center.y());
+    transform.rotate(box.rotationDegrees);
+    transform.translate(-center.x(), -center.y());
+    return transform;
+}
+
+inline QRectF textBoxBounds(const TextBox& box)
+{
+    return textBoxRotation(box).mapRect(box.rect);
+}
+
+inline bool validTextBoxGeometry(const TextBox& box)
+{
+    if (!box.rect.isValid() || box.rect.width() < 0.1 || box.rect.height() < 0.1
+        || box.rect.width() > 100'000 || box.rect.height() > 100'000
+        || !std::isfinite(box.fontSizePt) || box.fontSizePt < 1 || box.fontSizePt > 1000
+        || !std::isfinite(box.rotationDegrees) || std::abs(box.rotationDegrees) > 180)
+        return false;
+    const auto rectFits = [](const QRectF& rect) {
+        return std::abs(rect.left()) <= MaxInkCoordinate && std::abs(rect.right()) <= MaxInkCoordinate
+            && std::abs(rect.top()) <= MaxInkCoordinate && std::abs(rect.bottom()) <= MaxInkCoordinate;
+    };
+    return rectFits(box.rect) && rectFits(textBoxBounds(box));
+}
+
 // Paint with the caller's canonical-PDF-to-device transform. Font dimensions
 // are independent of device DPI. Canvas and the PDF raster appearance share
 // this exact layout, including Unicode wrapping, clipping and alpha.
@@ -406,6 +442,7 @@ inline void paintTextBox(QPainter& painter, const TextBox& box)
     if (!box.rect.isValid() || !std::isfinite(box.fontSizePt) || box.fontSizePt <= 0)
         return;
     painter.save();
+    painter.setWorldTransform(textBoxRotation(box), true);
     painter.setClipRect(box.rect, Qt::IntersectClip);
     painter.translate(box.rect.left(), box.rect.bottom());
     const qreal unit = box.fontSizePt / 1000.0;

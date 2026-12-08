@@ -113,10 +113,11 @@ QVector<AnnotationListPane::Entry> AnnotationListPane::pageEntries(int page, con
         case TextMarkupKind::Squiggly: kind = Kind::Squiggly; break;
         case TextMarkupKind::StrikeOut: kind = Kind::StrikeOut; break;
         }
-        entries.append({page, markup.id, kind, {}});
+        entries.append({page, markup.id, kind, {}, markup.locked});
     }
     for (const auto& stroke : annotations.strokes)
-        entries.append({page, stroke.id, stroke.kind == InkStrokeKind::Highlighter ? Kind::Highlighter : Kind::Pen, {}});
+        entries.append({page, stroke.id, stroke.kind == InkStrokeKind::Highlighter ? Kind::Highlighter : Kind::Pen,
+                        {}, stroke.locked});
     for (const auto& shape : annotations.shapes) {
         Kind kind = Kind::Line;
         switch (shape.kind) {
@@ -125,13 +126,13 @@ QVector<AnnotationListPane::Entry> AnnotationListPane::pageEntries(int page, con
         case ShapeKind::Rectangle: kind = Kind::Rectangle; break;
         case ShapeKind::Ellipse: kind = Kind::Ellipse; break;
         }
-        entries.append({page, shape.id, kind, {}});
+        entries.append({page, shape.id, kind, {}, shape.locked});
     }
     for (const auto& box : annotations.textBoxes) {
         QString snippet = box.text.left(120).simplified();
         if (!snippet.isEmpty() && snippet.at(snippet.size() - 1).isHighSurrogate()) snippet.chop(1);
         if (box.text.size() > 120) snippet.append(QChar(0x2026));
-        entries.append({page, box.id, Kind::TextBox, std::move(snippet)});
+        entries.append({page, box.id, Kind::TextBox, std::move(snippet), box.locked});
     }
     return entries;
 }
@@ -241,6 +242,7 @@ void AnnotationListPane::rebuildRows(bool locateSelection)
     for (qsizetype index = m_offset; index < end; ++index) {
         const auto& entry = m_filtered[index];
         QString label = QStringLiteral("第 %1 页 · %2").arg(entry.page + 1).arg(kindName(entry.kind));
+        if (entry.locked) label.append(QStringLiteral(" · 已锁定"));
         if (!entry.snippet.isEmpty()) {
             label.append(QLatin1Char('\n'));
             label.append(entry.snippet);

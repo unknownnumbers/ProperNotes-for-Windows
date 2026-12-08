@@ -4,6 +4,18 @@ Original explanatory text: CC BY-SA 4.0. See COPYRIGHT.md.
 
 ## English (en)
 
+### 0.3.18 editing selected annotations
+
+Switch to Select and choose an annotation. The controls beside the selection
+open its appearance properties and let you lock or unlock it. The annotation
+list marks locked items. Copying a locked annotation creates an editable copy
+when pasted, and cutting a selection keeps locked objects in place. Drag the
+scale or rotation handle for text boxes, ink and shapes with the pen or with
+mouse/touch following the selected tool. Scaling a text box also scales its
+font. The text box remains editable after rotation. Enable
+inclusion of text review marks in Select to edit their color or opacity at the
+original text position. Save the PDF to retain these changes.
+
 ### 0.3.17 fit vertically at the chosen horizontal position
 
 For a vertical palette, corner avoidance keeps its horizontal position and edge anchor. It
@@ -275,6 +287,10 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 ## Traditional Chinese (zh-TC)
 
+### 0.3.18 選取批注後編輯
+
+切換至「框選／移動」，選取批注後可從選區旁開啟外觀屬性，或鎖定及解鎖。批注清單標示鎖定狀態。複製鎖定的批注後，貼上的副本可直接編輯。剪下時會保留鎖定的物件。用手寫筆拖動把手可等比縮放或旋轉文字框、筆跡和圖形。用滑鼠或手指拖動把手時須開啟跟隨工具。文字框縮放會同步調整字體大小。啟用「包含正文標記」後，可編輯審閱標記的顏色和透明度，位置仍固定在原文字上。儲存 PDF 可保留這些變更。
+
 ### 0.3.17 在選定水平位置只調整高度
 
 角落避讓保留工具框的水平位置和左右錨點，只縮短高度並按需要最小幅度調整上下位置，以適應同一水平位置的實際角落控件。中間收藏區捲動，圖示和觸控區不縮小。解鎖後仍可從把手或鍵盤自行左右移動。視窗排放保留保存的錨點、垂直比例和要求高度，底角控件自動隱藏時仍保留空間。同一水平位置放不下固定控件及至少 44 邏輯像素收藏區時暫時隱藏，空間恢復後自動顯示，不改顯示選擇，側欄固定與設定入口可用。源碼準備時仍待雲端編譯及打包，沒有在使用者 PC 安裝、啟動應用或執行測試，實際排放及操作仍待驗收。
@@ -376,6 +392,10 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 可選遷移, 管理器支援目前/勾選/全部清理和校驗後另存恢復副本. 不代替普通儲存.
 
 ## Simplified Chinese (zh-SC)
+
+### 0.3.18 选中批注后编辑
+
+切换到「框选／移动」，选中批注后可从选区旁打开外观属性，或锁定及解锁。批注列表显示锁定状态。复制锁定的批注后，粘贴出来的副本可直接编辑。剪切时会保留锁定的对象。用手写笔拖动手柄可等比缩放或旋转文字框、笔迹和形状。用鼠标或手指拖动手柄时须开启跟随工具。文字框缩放会同步调整字号。启用「包含正文标记」后，可修改审阅标记的颜色和透明度，位置仍固定在原文字上。保存 PDF 可保留这些修改。
 
 ### 0.3.17 在选定水平位置只调整高度
 

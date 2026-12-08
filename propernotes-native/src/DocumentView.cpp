@@ -1029,6 +1029,12 @@ int DocumentView::objectSelectionPage() const
 
 bool DocumentView::hasSelectedObjects() const { return objectSelectionPage() >= 0; }
 
+bool DocumentView::hasCuttableObjects() const
+{
+    const int page = objectSelectionPage();
+    return page >= 0 && m_canvases.value(page)->hasCuttableObjects();
+}
+
 DocumentView::ObjectSelection DocumentView::selectedObjects() const
 {
     const int page = objectSelectionPage();
@@ -1067,7 +1073,7 @@ void DocumentView::locateAnnotation(int page, const QUuid& id)
     for (const auto& shape : annotations->shapes)
         if (shape.id == id) { bounds = shapeBounds(shape); break; }
     for (const auto& text : annotations->textBoxes)
-        if (text.id == id) { bounds = text.rect; break; }
+        if (text.id == id) { bounds = textBoxBounds(text); break; }
     for (const auto& markup : annotations->textMarkups) {
         if (markup.id != id) continue;
         bounds = textMarkupBounds(markup);
