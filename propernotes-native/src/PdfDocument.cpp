@@ -35,6 +35,7 @@
 #include <QPainter>
 #include <QSaveFile>
 #include <QSet>
+#include <QUrl>
 #include <QStringList>
 #include <algorithm>
 #include <array>
@@ -727,6 +728,7 @@ struct LoadedState {
     std::optional<Reference> privateData;
     QHash<QUuid, QByteArray> textAppearanceHashes;
     std::set<Reference> supersededStructureObjects;
+    std::set<Reference> repairedLinks;
     QUuid pageEditRevision;
     bool pendingStructure = false;
     QString readOnlyReason;
@@ -2329,6 +2331,7 @@ std::shared_ptr<LoadedState> stageStructure(const LoadedState& previous, const p
     changed->privateData = previous.privateData;
     changed->textAppearanceHashes = previous.textAppearanceHashes;
     changed->supersededStructureObjects = previous.supersededStructureObjects;
+    changed->repairedLinks = previous.repairedLinks;
     changed->pageEditRevision = QUuid::createUuid();
     changed->pendingStructure = true;
     changed->readOnlyReason = previous.readOnlyReason;
@@ -2365,6 +2368,51 @@ qsizetype estimatedSnapshotBytes(const LoadedState& state)
     return bytes;
 }
 
+void verifyRepairedLinks(const LoadedState& original, const LoadedState& reread, size_t page)
+{
+    const auto& previous = original.base.getCatalog()->getPage(page)->getAnnotations();
+    if (std::none_of(previous.begin(), previous.end(), [&](auto ref) { return original.repairedLinks.count(ref); }))
+        return;
+    const auto linkAnnotations = [page](const pdf::PDFDocument& document) {
+        std::vector<Reference> links;
+        for (auto ref : document.getCatalog()->getPage(page)->getAnnotations()) {
+            const auto* annotation = document.getDictionaryFromObject(Object::createReference(ref));
+            if (annotation && stringValue(document, annotation->get("Subtype")) == "Link") links.push_back(ref);
+        }
+        return links;
+    };
+    const auto before = linkAnnotations(original.base), after = linkAnnotations(reread.base);
+    const auto reject = [] { fail(QStringLiteral("重新读取时超链接校验失败，未覆盖原文件。")); };
+    if (before.size() != after.size()) reject();
+    for (size_t i = 0; i < before.size(); ++i) {
+        if (!original.repairedLinks.count(before[i])) continue;
+        const auto* a = original.base.getDictionaryFromObject(Object::createReference(before[i]));
+        const auto* b = reread.base.getDictionaryFromObject(Object::createReference(after[i]));
+        if (!a->get("A").isNull()) {
+            const auto* action = reread.base.getDictionaryFromObject(b->get("A"));
+            const auto* expected = original.base.getDictionaryFromObject(a->get("A"));
+            if (!action || !expected || !b->get("Dest").isNull() || stringValue(reread.base, action->get("S")) != "URI" ||
+                stringValue(reread.base, action->get("URI")) != stringValue(original.base, expected->get("URI"))) reject();
+        } else {
+            std::optional<OutlineDestination> oldPosition, newPosition;
+            const int oldPage = readLocalPdfDestination(original.base, *a, oldPosition);
+            const int newPage = readLocalPdfDestination(reread.base, *b, newPosition);
+            if (!b->get("A").isNull() || oldPage < 0 || oldPage != newPage || oldPosition != newPosition) reject();
+        }
+    }
+}
+
+bool uniquePageAnnotation(const pdf::PDFDocument& document, int sourcePage, Reference ref)
+{
+    const auto* catalog = document.getCatalog();
+    for (size_t page = 0; page < catalog->getPageCount(); ++page) {
+        const auto& annotations = catalog->getPage(page)->getAnnotations();
+        if (std::count(annotations.begin(), annotations.end(), ref) != (page == size_t(sourcePage) ? 1 : 0))
+            return false;
+    }
+    return true;
+}
+
 void verifyPageEdits(const LoadedState& original, const LoadedState& reread)
 {
     const auto reject = [] {
@@ -2379,6 +2427,7 @@ void verifyPageEdits(const LoadedState& original, const LoadedState& reread)
             && std::abs(before.bottom() - after.bottom()) <= PdfRealWriteTolerance;
     };
     for (qsizetype p = 0; p < original.pages.size(); ++p) {
+        if (!original.repairedLinks.empty()) verifyRepairedLinks(original, reread, size_t(p));
         const auto* before = original.base.getCatalog()->getPage(size_t(p));
         const auto* after = reread.base.getCatalog()->getPage(size_t(p));
         const auto* beforeDictionary = pageDictionary(original.base, before);
@@ -2597,6 +2646,78 @@ bool PdfDocument::outlineEditable() const
     bool editable = false;
     readPdfOutline(d->state->base, &editable);
     return editable;
+}
+
+std::optional<PdfLink> PdfDocument::linkAt(int pageIndex, const QPointF& pdfPoint) const
+{
+    if (pageIndex < 0 || pageIndex >= pageCount()) return {};
+    try {
+        auto link = readPdfLinkAt(d->state->base, pageIndex, pdfPoint);
+        if (link) {
+            link->editable = link->editable && !isReadOnly() &&
+                uniquePageAnnotation(d->state->base, pageIndex, Reference(link->objectNumber, link->generation));
+            link->documentId = d->documentId;
+            link->structureRevision = d->state->pageEditRevision;
+            link->fileDigest = d->sourceSha256;
+        }
+        return link;
+    } catch (const pdf::PDFException&) {
+        return {};
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+bool PdfDocument::setLinkTarget(int sourcePage, const PdfLink& expected, const QString& uri, int targetPage)
+{
+    try {
+        if (isReadOnly()) fail(readOnlyReason());
+        if (!expected.editable || sourcePage < 0 || sourcePage >= pageCount() || sourcePage != expected.sourcePage ||
+            expected.documentId != d->documentId || expected.structureRevision != d->state->pageEditRevision ||
+            expected.fileDigest != d->sourceSha256)
+            fail(QStringLiteral("此链接不可修改或页面已变化，请重新点击链接。"));
+        const bool toPage = uri.isEmpty();
+        if (toPage ? (targetPage < 0 || targetPage >= pageCount()) : (!isValidWebLink(uri) || targetPage != -1))
+            fail(QStringLiteral("请选择有效的 PDF 页码或填写完整的 HTTP／HTTPS 网址。"));
+        const auto& base = d->state->base;
+        const auto* catalog = base.getCatalog();
+        const Reference ref(expected.objectNumber, expected.generation);
+        if (!uniquePageAnnotation(base, sourcePage, ref)) fail(QStringLiteral("无法唯一确定要修正的超链接。"));
+        const auto* annotation = base.getDictionaryFromObject(Object::createReference(ref));
+        if (!annotation || stringValue(base, annotation->get("Subtype")) != "Link")
+            fail(QStringLiteral("原链接已变化，请重新点击链接。"));
+        DictBuilder updated(*annotation);
+        if (toPage) {
+            pdf::PDFArrayBuilder destination;
+            destination.appendItem(Object::createReference(catalog->getPage(size_t(targetPage))->getPageReference()));
+            destination.appendItem(Object::createName(QByteArray("Fit")));
+            put(updated, "Dest", Object::createArray(std::move(destination)));
+            updated.removeEntry("A");
+        } else {
+            DictBuilder action;
+            put(action, "S", Object::createName(QByteArray("URI")));
+            put(action, "URI", Object::createString(QUrl(uri, QUrl::StrictMode).toEncoded()));
+            put(updated, "A", Object::createDictionary(std::move(action)));
+            updated.removeEntry("Dest");
+        }
+        Object replacement = Object::createDictionary(std::move(updated));
+        if (replacement != base.getObjectByReference(ref)) {
+            pdf::PDFDocumentBuilder builder(&base);
+            builder.setObject(ref, std::move(replacement));
+            auto changed = stageStructure(*d->state, builder.build());
+            retireStructureObjects(*changed, base, reachableObjects(changed->base));
+            changed->repairedLinks.insert(ref);
+            d->state = std::move(changed);
+            d->modified = true;
+        }
+        d->error.clear();
+        return true;
+    } catch (const pdf::PDFException& exception) {
+        d->error = exception.getMessage();
+    } catch (const std::exception& exception) {
+        d->error = QString::fromUtf8(exception.what());
+    }
+    return false;
 }
 
 bool PdfDocument::setOutline(const OutlineTree& tree)

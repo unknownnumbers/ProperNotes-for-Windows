@@ -342,6 +342,16 @@ NavigationPanels::~NavigationPanels()
     }
 }
 
+void NavigationPanels::prepareForHostClose()
+{
+    // The owner has already saved the logical panel layout. Hiding its
+    // auxiliary windows on exit must not be recorded as closing their tabs.
+    m_changing = true;
+    qApp->removeEventFilter(this);
+    stopDrag();
+    for (const auto& group : m_groups) group.dock->hide();
+}
+
 int NavigationPanels::groupOf(Panel panel) const
 {
     if (panel >= 0 && panel < Count) {

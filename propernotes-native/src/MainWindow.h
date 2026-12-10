@@ -62,6 +62,9 @@ public:
     ~MainWindow() override;
     void openFile(const QString& path);
 
+signals:
+    void readerClosed();
+
 protected:
     void closeEvent(QCloseEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -73,6 +76,10 @@ private:
     void buildTextReviewUi(QToolBar* toolbar, QWidget* central);
     void updateTextReviewUi();
     void requestTextPage(int page);
+    void requestLinkMenu(int page, const QPointF& pdfPoint, const QPoint& globalPos);
+    void showLinkMenu(int page, const PdfLink& link, const QPoint& globalPos);
+    void copyLinkText(int page, const PdfLink& link);
+    void editLinkTarget(int page, const PdfLink& link);
     void startTextSearch();
     void continueTextSearch(int page);
     void resetTextSearch(bool hidePanel);
@@ -379,6 +386,8 @@ private:
     AppPreferenceValues m_preferences;
     QPointer<SettingsDialog> m_settingsDialog;
     quint64 m_documentGeneration = 0;
+    quint64 m_linkRequest = 0;
+    quint64 m_linkCopyRequest = 0;
     quint64 m_contentRevision = 0;
     quint64 m_backedUpRevision = 0;
     QColor m_color = QColor("#202833");

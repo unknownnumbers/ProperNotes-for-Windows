@@ -8,6 +8,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -325,6 +326,9 @@ void MainWindow::buildUi() {
     connect(m_pages, &QListWidget::customContextMenuRequested, this, &MainWindow::showPageActions);
     m_view = new DocumentView;
     m_navigationHost->setCentralWidget(m_view);
+    connect(m_view, &DocumentView::linkMenuRequested, this, &MainWindow::requestLinkMenu);
+    connect(m_view, &DocumentView::viewStateChanged, this, [this] { ++m_linkRequest; });
+    connect(QApplication::clipboard(), &QClipboard::dataChanged, this, [this] { ++m_linkCopyRequest; });
     box->addWidget(m_navigationHost, 1);
     setCentralWidget(central);
     buildTextReviewUi(read, central);

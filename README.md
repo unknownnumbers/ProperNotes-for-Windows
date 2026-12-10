@@ -8,6 +8,12 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
+0.3.33 closes floating panels when their reader exits. Tap an embedded PDF link to open a web address or jump within the document, copy the address or label, or edit its target. Target changes support undo, redo and saving.
+
+0.3.33 在閱讀器退出時一併收起浮動面板。點選 PDF 連結可開啟網頁、跳到文件內的位置、複製網址或顯示文字，也可修正目標。修正可復原、重做並儲存。
+
+0.3.33 在阅读器退出时一并收起悬浮面板。点选 PDF 超链接可打开网页、跳到文档内的位置、复制网址或显示文字，也可修正目标。修正可撤销、重做并保存。
+
 0.3.32 lists Outline, Pages and Annotations by name when you right-click a panel header. While dragging a tab or group, a preview of its contents follows the point you grabbed.
 
 0.3.32 在導覽面板頂列按右鍵，可依名稱選擇目錄、頁面或批註。拖曳分頁或整組時，面板內容的預覽會跟隨滑鼠，維持按下時的位置。

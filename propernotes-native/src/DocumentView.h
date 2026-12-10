@@ -95,6 +95,7 @@ public:
     void selectPageObjects(int page, const QSet<QUuid>& ids);
     void locateAnnotation(int page, const QUuid& id);
     void deliverTextPage(int page, const std::shared_ptr<const PdfTextPage>& text);
+    std::shared_ptr<const PdfTextPage> cachedTextPage(int page) const;
     PdfTextSelection textSelection() const { return m_textSelection; }
     int textSelectionPage() const { return m_textSelectionPage; }
     void clearTextSelection();
@@ -116,6 +117,7 @@ signals:
     void objectCopyRequested();
     void textEditingChanged(bool editing);
     void textPageRequested(int page);
+    void linkMenuRequested(int page, const QPointF& pdfPoint, const QPoint& globalPos);
     void textSelectionChanged();
     void textSelectionCompleted();
     void activity(const QString& message);

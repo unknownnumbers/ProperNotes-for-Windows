@@ -17,6 +17,13 @@ the new program folder. Existing backup files stay in their original locations.
 
 ### Outline and quick page editing
 
+In Pan mode, click or tap a PDF link to see its actions. For a web link, choose
+Open web page or copy its address. For an internal link, choose the destination
+page. Copy displayed text reads text from the link area when available. Choose
+Edit link to set an HTTP/HTTPS address or a page in this PDF, then save the PDF.
+Undo and redo also apply to link edits. You can right-click a link while using
+an annotation tool.
+
 Outline, Pages and Annotations each have an icon on the left. By default the
 three panels share a tab group. The top row contains the tabs on the left and
 the menu, float/dock and close buttons on the right. Select a tab to switch
@@ -399,6 +406,8 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 左側各有「目錄」「頁面」「批注」圖示。面板頂列左側直接顯示可點選的分頁，右側保留「⋯」、浮動／停靠及關閉按鈕。拖分頁可移動單一欄目，拖頂列空白處可移動整組。當另一個面板亮起並顯示「松开后合并为标签」，放開即可合併。也可點「⋯」選擇合併目標，或從左側圖示重新打開已關閉的欄目。
 
+在平移模式點選 PDF 連結，可開啟網頁、複製網址、跳到文件內的目標，或複製連結區域的文字。批註時也可在連結上按右鍵。「修正链接…」可修改網址或目標頁，支援復原、重做及儲存。
+
 在頂列按右鍵可按名稱選擇面板。拖曳時，面板預覽會跟隨抓取的位置。放開前可按 Esc 取消。
 
 拉動停靠面板的分隔線或浮動視窗邊緣可繼續縮窄。「設定 → 外觀與介面 → 預設停靠寬度」可輸入 80–1200 個邏輯像素。頂列空間不足時，從「⋯」停靠或關閉欄目；在最窄模式也可從該選單切換同組分頁。
@@ -541,6 +550,8 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 ### 目录与快捷页面操作
 
 左侧各有「目录」「页面」「批注」图标。面板顶栏左侧直接显示可点击的标签，右侧保留「⋯」、悬浮／停靠和关闭按钮。拖标签可移动单个栏目，拖顶栏空白处可移动整组。当另一个面板亮起并显示「松开后合并为标签」，松手即可合并。也可点「⋯」选择合并目标，或从左侧图标重新打开已关闭的栏目。
+
+在平移模式点选 PDF 超链接，可打开网页、复制网址、跳到文档内的目标，或复制链接区域的文字。批注时也可右键链接。「修正链接…」可以修改网址或目标页，支持撤销、重做和保存。
 
 在顶栏点右键可按名称选择面板。拖动时，面板预览会跟随抓取的位置。松手前可按 Esc 取消。
 

@@ -20,6 +20,7 @@ public:
     enum Panel { Outline, Pages, Annotations, Count };
     NavigationPanels(QWidget* outline, QWidget* pages, QWidget* annotations, QWidget* parent);
     ~NavigationPanels() override;
+    void prepareForHostClose();
     QMenu* createPopupMenu() override;
     QAction* action(Panel panel) const { return m_actions[panel]; }
     bool presented(Panel panel) const { return m_presented[panel]; }

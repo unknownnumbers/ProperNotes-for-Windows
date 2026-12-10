@@ -95,6 +95,7 @@ signals:
     void objectCopyRequested();
     void textEditingChanged(bool editing);
     void textPageRequested(int pageIndex);
+    void linkMenuRequested(int pageIndex, const QPointF& pdfPoint, const QPoint& globalPos);
     void textSelectionStarted();
     void textSelectionFinished(int pageIndex, const propernotes::PdfTextSelection& selection,
                                const QPointF& releasedAt);
@@ -125,7 +126,7 @@ private:
     void pointerPress(const QPointF& position, const QPointF& global, qreal pressure, Source source,
                       Qt::KeyboardModifiers modifiers, bool tailEraser = false, bool forcePan = false);
     void pointerMove(const QPointF& position, const QPointF& global, qreal pressure, Qt::KeyboardModifiers modifiers);
-    void pointerRelease(const QPointF& position, qreal pressure, Qt::KeyboardModifiers modifiers);
+    void pointerRelease(const QPointF& position, const QPointF& global, qreal pressure, Qt::KeyboardModifiers modifiers);
     void addPoint(const QPointF& position, qreal pressure);
     void updateShapeDraft(const QPointF& position, Qt::KeyboardModifiers modifiers);
     void eraseBetween(const QPointF& from, const QPointF& to);
@@ -137,7 +138,7 @@ private:
                 bool normalCompletion, Tool completedTool);
     void beginTextEdit(const QUuid& id, const QRectF& newRect = {});
     void finishTextEdit(bool cancel);
-    void beginTextSelection(const QPointF& position);
+    bool beginTextSelection(const QPointF& position);
     void updateTextSelection(const QPointF& position);
     void positionEditor();
     bool hasTransformSelection() const;
@@ -217,6 +218,7 @@ private:
     bool m_suppressedTouch = false;
     QPointF m_previousErasePoint;
     QPointF m_previousPanGlobal;
+    std::optional<QPointF> m_linkPressGlobal;
     QPointF m_hoverPosition;
     QPointF m_gestureStart;
     QPointF m_gestureEnd;

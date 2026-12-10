@@ -490,7 +490,7 @@ bool InkCanvas::hasActiveGesture() const { return m_gesture != Gesture::None || 
 
 void InkCanvas::setTextPage(const std::shared_ptr<const PdfTextPage>& text)
 {
-    if (m_gesture != Gesture::TextSelection)
+    if (m_gesture != Gesture::TextSelection || m_textFirstGlyph < 0)
         m_textPage = text;
 }
 
@@ -1457,6 +1457,7 @@ int InkCanvas::textResizeCornerAt(const QPointF& point) const
 void InkCanvas::pointerPress(const QPointF& position, const QPointF& global, qreal pressure,
                              Source source, Qt::KeyboardModifiers modifiers, bool tailEraser, bool forcePan)
 {
+    const bool closingEditor = m_editor != nullptr;
     if (m_editor) finishTextEdit(false);
     if (m_gesture != Gesture::None) return;
     m_hoverPosition = position;
@@ -1466,13 +1467,20 @@ void InkCanvas::pointerPress(const QPointF& position, const QPointF& global, qre
     const bool followsTool = source == Source::Pen || m_touchAndMouseAnnotate;
     const bool extendLasso = m_tool == Tool::Select && m_selectionShape == SelectionShape::Lasso &&
         modifiers.testFlag(Qt::ShiftModifier);
+    const bool canTapLink = !forcePan && !tailEraser && !closingEditor && !m_textReviewActive &&
+        (source == Source::Pen || !m_externalPenContact) && modifiers == Qt::NoModifier && insidePaper(position);
     if (m_tool == Tool::TextSelect && !forcePan && !tailEraser && (followsTool || !m_textReviewActive)) {
         setFocus(Qt::MouseFocusReason);
-        beginTextSelection(position);
+        const bool hasGlyph = beginTextSelection(position);
+        if (canTapLink) m_linkPressGlobal = global;
+        // An image can be a link even when there are no selectable glyphs.
+        if (hasGlyph || canTapLink) m_gesture = Gesture::TextSelection;
+        else resetGesture();
         return;
     }
     if (forcePan || (!followsTool && m_tool != Tool::Select) || (!tailEraser && m_tool == Tool::Pan) || !m_editingEnabled) {
         m_gesture = Gesture::Pan;
+        if (canTapLink) m_linkPressGlobal = global;
         updateCursor();
         updateSelectionActions();
         return;
@@ -1554,44 +1562,36 @@ void InkCanvas::pointerPress(const QPointF& position, const QPointF& global, qre
     update();
 }
 
-void InkCanvas::beginTextSelection(const QPointF& position)
+bool InkCanvas::beginTextSelection(const QPointF& position)
 {
     Q_EMIT textSelectionStarted();
     clearSelection();
-    if (!insidePaper(position)) {
-        resetGesture();
-        return;
-    }
+    if (!insidePaper(position)) return false;
     if (!m_textPage) {
         Q_EMIT textPageRequested(m_pageIndex);
         Q_EMIT activity(QStringLiteral("正在读取本页文字。读取后即可拖动选择。"));
-        resetGesture();
-        return;
+        return false;
     }
     if (!m_textPage->error.isEmpty()) {
         Q_EMIT activity(m_textPage->error);
-        resetGesture();
-        return;
+        return false;
     }
     if (m_textPage->glyphs.isEmpty()) {
         Q_EMIT activity(QStringLiteral("本页没有可选中的 PDF 正文。"));
-        resetGesture();
-        return;
+        return false;
     }
     const qreal tolerance = std::min(10 / m_zoom, qreal(16)) / m_pageUserUnit;
     const int glyph = m_textPage->hitTest(pdfPointAt(position), tolerance);
-    if (glyph < 0) {
-        resetGesture();
-        return;
-    }
+    if (glyph < 0) return false;
     m_textDragStart = position;
     m_textFirstGlyph = glyph;
-    m_gesture = Gesture::TextSelection;
     update();
+    return true;
 }
 
 void InkCanvas::updateTextSelection(const QPointF& position)
 {
+    if (m_textFirstGlyph < 0) return;
     m_textDragEnd = position;
     // A click clears the previous selection. Dragging within one glyph still
     // selects it, which also handles PDF ligatures kept as one glyph cluster.
@@ -1653,7 +1653,12 @@ void InkCanvas::updateShapeDraft(const QPointF& position, Qt::KeyboardModifiers 
 void InkCanvas::pointerMove(const QPointF& position, const QPointF& global, qreal pressure, Qt::KeyboardModifiers modifiers)
 {
     m_hoverPosition = position;
+    if (m_linkPressGlobal && (modifiers != Qt::NoModifier ||
+        QLineF(*m_linkPressGlobal, global).length() >= QApplication::startDragDistance()))
+        m_linkPressGlobal.reset();
     if (m_gesture == Gesture::Pan) {
+        // Wait out the click jitter, then pan by the full distance since press.
+        if (m_linkPressGlobal) return;
         Q_EMIT panRequested(global - m_previousPanGlobal);
         m_previousPanGlobal = global;
     } else if (m_gesture == Gesture::Ink) {
@@ -1783,6 +1788,7 @@ void InkCanvas::eraseBetween(const QPointF& from, const QPointF& to)
 void InkCanvas::resetGesture()
 {
     m_gesture = Gesture::None;
+    m_linkPressGlobal.reset();
     m_source = Source::None;
     m_tailEraser = false;
     m_resizeCorner = -1;
@@ -1824,12 +1830,16 @@ void InkCanvas::commit(const PageAnnotations& before, const QString& reason, con
     update();
 }
 
-void InkCanvas::pointerRelease(const QPointF& position, qreal pressure, Qt::KeyboardModifiers modifiers)
+void InkCanvas::pointerRelease(const QPointF& position, const QPointF& global, qreal pressure,
+                               Qt::KeyboardModifiers modifiers)
 {
     if (m_gesture == Gesture::Ink) addPoint(position, pressure);
-    else if (m_gesture != Gesture::Pan && m_gesture != Gesture::None)
-        pointerMove(position, m_previousPanGlobal, pressure, modifiers);
+    else if (m_gesture != Gesture::None)
+        pointerMove(position, global, pressure, modifiers);
+    const bool linkTap = m_linkPressGlobal.has_value() && m_textLastGlyph < 0 && insidePaper(position);
+    const QPointF pdfPoint = linkTap ? pdfPointAt(position) : QPointF();
     finishActiveOperation(FinishReason::NormalRelease);
+    if (linkTap) Q_EMIT linkMenuRequested(m_pageIndex, pdfPoint, global.toPoint());
 }
 
 void InkCanvas::finishGesture()
@@ -2171,7 +2181,7 @@ void InkCanvas::tabletEvent(QTabletEvent* event)
         if (m_source == Source::Pen) {
             const qreal last = m_gesture == Gesture::Ink && !m_pendingStroke.points.isEmpty()
                 ? m_pendingStroke.points.back().pressure : pressure;
-            pointerRelease(event->position(), last, event->modifiers());
+            pointerRelease(event->position(), event->globalPosition(), last, event->modifiers());
         }
         m_tabletActive = false;
         Q_EMIT penContactChanged(false);
@@ -2185,6 +2195,10 @@ void InkCanvas::mousePressEvent(QMouseEvent* event)
     event->accept();
     if (m_tabletActive || m_touchActive || event->source() != Qt::MouseEventNotSynthesized) return;
     m_hoverEraser = false;
+    if (event->buttons() != event->button()) {
+        m_linkPressGlobal.reset();
+        return;
+    }
     if (event->button() == Qt::MiddleButton || event->button() == Qt::LeftButton)
         pointerPress(event->position(), event->globalPosition(), 0.6, Source::Mouse, event->modifiers(), false,
                      event->button() == Qt::MiddleButton);
@@ -2204,7 +2218,7 @@ void InkCanvas::mouseReleaseEvent(QMouseEvent* event)
     event->accept();
     if (!m_tabletActive && !m_touchActive && event->source() == Qt::MouseEventNotSynthesized &&
         m_source == Source::Mouse && (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton))
-        pointerRelease(event->position(), 0.6, event->modifiers());
+        pointerRelease(event->position(), event->globalPosition(), 0.6, event->modifiers());
 }
 
 void InkCanvas::mouseDoubleClickEvent(QMouseEvent* event)
@@ -2222,23 +2236,31 @@ void InkCanvas::mouseDoubleClickEvent(QMouseEvent* event)
 void InkCanvas::contextMenuEvent(QContextMenuEvent* event)
 {
     const bool keyboard = event->reason() == QContextMenuEvent::Keyboard;
-    if (!keyboard && !m_touchAndMouseAnnotate) {
+    if (hasActiveGesture() || hasPointerContact() || m_externalPenContact) {
         event->ignore();
         return;
     }
-    if (!hasEditableSelection() || hasActiveGesture() || hasPointerContact() || m_externalPenContact
-        || (!keyboard &&
-            !pdfToWidget().mapRect(selectionBounds()).adjusted(-4, -4, 4, 4).contains(event->pos()))) {
-        event->ignore();
+    if (hasEditableSelection() && (keyboard || (m_touchAndMouseAnnotate &&
+        pdfToWidget().mapRect(selectionBounds()).adjusted(-4, -4, 4, 4).contains(event->pos())))) {
+        event->accept();
+        beginObjectStyleEdit();
         return;
     }
-    event->accept();
-    beginObjectStyleEdit();
+    if (event->reason() == QContextMenuEvent::Mouse && insidePaper(event->pos())) {
+        event->accept();
+        Q_EMIT linkMenuRequested(m_pageIndex, pdfPointAt(event->pos()), event->globalPos());
+        return;
+    }
+    event->ignore();
 }
 
 void InkCanvas::wheelEvent(QWheelEvent* event)
 {
-    if (hasActiveGesture()) { event->accept(); return; }
+    if (hasActiveGesture()) {
+        m_linkPressGlobal.reset();
+        event->accept();
+        return;
+    }
     if (event->modifiers().testFlag(Qt::ControlModifier) && event->angleDelta().y() != 0) {
         Q_EMIT zoomRequested(std::pow(1.15, qreal(event->angleDelta().y()) / 120.0), event->position());
         event->accept();
@@ -2281,7 +2303,7 @@ bool InkCanvas::event(QEvent* event)
             auto* action = std::exchange(m_touchSelectionAction, nullptr);
             const bool tap = action && touch->points().size() == 1 && action == selectionActionAt(released)
                 && QLineF(m_touchSelectionStart, releasedGlobal).length() <= QApplication::startDragDistance();
-            if (m_source == Source::Touch) pointerRelease(released, 0.6, touch->modifiers());
+            if (m_source == Source::Touch) pointerRelease(released, releasedGlobal, 0.6, touch->modifiers());
             m_touchActive = false;
             m_previousTouchCount = 0;
             m_touchNavigationOnly = false;

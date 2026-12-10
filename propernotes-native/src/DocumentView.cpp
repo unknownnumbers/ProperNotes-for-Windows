@@ -156,6 +156,12 @@ void DocumentView::requestTextPage(int page)
     Q_EMIT textPageRequested(page);
 }
 
+std::shared_ptr<const PdfTextPage> DocumentView::cachedTextPage(int page) const
+{
+    const auto entry = m_textPages.constFind(page);
+    return entry == m_textPages.cend() ? nullptr : entry->text;
+}
+
 void DocumentView::deliverTextPage(int page, const std::shared_ptr<const PdfTextPage>& text)
 {
     if (!m_pendingTextPages.remove(page) || page < 0 || page >= m_pages.size())
@@ -752,6 +758,11 @@ void DocumentView::refreshVisible()
             });
             connect(canvas, &InkCanvas::textEditingChanged, this, &DocumentView::textEditingChanged);
             connect(canvas, &InkCanvas::textPageRequested, this, &DocumentView::requestTextPage);
+            connect(canvas, &InkCanvas::linkMenuRequested, this,
+                [this, canvas](int pageIndex, const QPointF& pdfPoint, const QPoint& globalPos) {
+                    if (!m_suspended && m_canvases.value(pageIndex) == canvas)
+                        Q_EMIT linkMenuRequested(pageIndex, pdfPoint, globalPos);
+                });
             connect(canvas, &InkCanvas::textSelectionStarted, this, &DocumentView::clearTextSelection);
             connect(canvas, &InkCanvas::textSelectionFinished, this,
                 [this, canvas](int index, const PdfTextSelection& selection, const QPointF& releasedAt) {

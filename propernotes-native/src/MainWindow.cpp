@@ -1162,7 +1162,9 @@ void MainWindow::closeEvent(QCloseEvent* event)
 {
     if (m_allowClose) {
         m_favoritesBar->prepareForHostClose();
+        m_navigationHost->prepareForHostClose();
         event->accept();
+        Q_EMIT readerClosed();
         return;
     }
     if (m_closingAll) {

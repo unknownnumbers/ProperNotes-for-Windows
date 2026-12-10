@@ -5,6 +5,7 @@
 #include "OutlineData.h"
 #include "PaperStyles.h"
 #include "PdfTextLayer.h"
+#include "PdfLinks.h"
 
 #include <QRectF>
 #include <QByteArray>
@@ -46,6 +47,8 @@ public:
     OutlineTree outline() const;
     bool outlineEditable() const;
     bool setOutline(const OutlineTree& tree);
+    std::optional<PdfLink> linkAt(int pageIndex, const QPointF& pdfPoint) const;
+    bool setLinkTarget(int sourcePage, const PdfLink& expected, const QString& uri, int targetPage = -1);
 
     // Snapshot includes PDF structure and the worker's editable annotations.
     // Replay keeps this session's current file path and conflict fingerprint.

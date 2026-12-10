@@ -85,20 +85,39 @@ std::optional<OutlineViewport> readViewport(const pdf::PDFDocument& document, co
                            qreal(zoom) / CoordinateScale, int(layout), int(mode)};
 }
 
-int targetPage(const pdf::PDFDocument& document, const PageIndices& pages, const Dictionary& item,
+int targetPage(const pdf::PDFDocument& document, const PageIndices* pages, const Dictionary& item,
                std::optional<OutlineDestination>& position)
 {
     auto destination = pdf::PDFDestination::parse(&document.getStorage(), localDestination(document, item));
     // Named destinations can refer to a name tree or the legacy /Dests
     // dictionary. PDF4QT resolves both into the same catalog lookup.
     for (int hop = 0; destination.isNamedDestination() && hop < 16; ++hop) {
-        const auto* target = document.getCatalog()->getNamedDestination(destination.getName());
-        if (!target) return -1;
-        destination = *target;
+        const auto& name = destination.getName();
+        const auto* target = document.getCatalog()->getNamedDestination(name);
+        if (target && (target->isNamedDestination() || target->isValid())) {
+            destination = *target;
+        } else {
+            // The pinned loader unwraps a /D dictionary in a name tree, but
+            // only parses bare arrays in the older catalog /Dests dictionary.
+            const auto* catalog = readCatalog(document);
+            const auto* legacy = catalog ? document.getDictionaryFromObject(catalog->get("Dests")) : nullptr;
+            const auto* entry = legacy ? document.getDictionaryFromObject(legacy->get(name)) : nullptr;
+            if (!entry) return -1;
+            destination = pdf::PDFDestination::parse(&document.getStorage(), entry->get("D"));
+        }
     }
     if (!destination.isValid() || destination.isNamedDestination()) return -1;
-    const auto found = pages.find(destination.getPageReference());
-    if (found == pages.end()) return -1;
+    const auto ref = destination.getPageReference();
+    int page = -1;
+    if (pages) {
+        const auto found = pages->find(ref);
+        if (found != pages->end()) page = found->second;
+    } else {
+        const auto* catalog = document.getCatalog();
+        const auto index = catalog->getPageIndexFromPageReference(ref);
+        if (index < catalog->getPageCount()) page = int(index);
+    }
+    if (page < 0) return -1;
     using Type = pdf::DestinationType;
     using Kind = OutlineDestination::Kind;
     OutlineDestination target;
@@ -129,7 +148,7 @@ int targetPage(const pdf::PDFDocument& document, const PageIndices& pages, const
     default: return -1;
     }
     position = target;
-    return found->second;
+    return page;
 }
 
 struct ExistingEntry {
@@ -165,7 +184,7 @@ OutlineTree parseSiblings(const pdf::PDFDocument& document, const PageIndices& p
         const auto& titleObject = document.getObject(dictionary.get("Title"));
         const QString title = titleObject.isString() ? pdf::PDFEncoding::convertTextString(titleObject.getString()) : QString();
         std::optional<OutlineDestination> position;
-        const int page = targetPage(document, pages, dictionary, position);
+        const int page = targetPage(document, &pages, dictionary, position);
         if (!parsed.entries.emplace(id, ExistingEntry{reference, value, title, page, position}).second) outlineError();
         if (dictionary.get("Prev") != previous || (parentRef.isReference() && dictionary.get("Parent") != parentRef))
             parsed.editable = false;
@@ -353,6 +372,12 @@ OutlineTree withoutPage(const OutlineTree& tree, int page)
 }
 
 } // namespace
+
+int readLocalPdfDestination(const pdf::PDFDocument& document, const pdf::PDFDictionary& item,
+                            std::optional<OutlineDestination>& position)
+{
+    return targetPage(document, nullptr, item, position);
+}
 
 OutlineTree readPdfOutline(const pdf::PDFDocument& document, bool* editable)
 {

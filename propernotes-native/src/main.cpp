@@ -20,9 +20,13 @@ int main(int argc, char* argv[])
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("ProperNotes"));
     QCoreApplication::setApplicationName(QStringLiteral("ProperNotes for Windows"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.3.32-native-preview.1"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.3.33-native-preview.1"));
     try {
         propernotes::MainWindow window;
+        // This process hosts one reader. Its lifetime ends after the accepted
+        // close, even if a popup still has a nested event loop on Windows.
+        QObject::connect(&window, &propernotes::MainWindow::readerClosed, &app,
+                         [] { QCoreApplication::exit(0); }, Qt::QueuedConnection);
         window.show();
         const QStringList arguments = QCoreApplication::arguments();
         if (arguments.size() > 1)
