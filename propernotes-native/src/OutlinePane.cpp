@@ -3,6 +3,7 @@
 
 #include <QDropEvent>
 #include <QHash>
+#include <QHeaderView>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
@@ -10,6 +11,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QTreeWidget>
@@ -57,7 +59,6 @@ void buildItems(QTreeWidgetItem* parent, const OutlineTree& entries, const QHash
         if (entry.destination && entry.destination->viewport)
             destination += QStringLiteral(" · 已记录视角");
         item->setToolTip(0, QStringLiteral("<p>%1<br>%2</p>").arg(displayTitle.toHtmlEscaped(), destination));
-        item->setSizeHint(0, QSize(0, 32));
         buildItems(item, entry.children, expanded, selectedId, selected);
         item->setExpanded(expanded.value(entry.id, false));
         if (entry.id == selectedId) selected = item;
@@ -122,9 +123,12 @@ private:
 OutlinePane::OutlinePane(QWidget* parent) : QWidget(parent)
 {
     auto* layout = new QVBoxLayout(this);
+    layout->setSizeConstraint(QLayout::SetNoConstraint);
     layout->setContentsMargins(4, 4, 4, 4);
     m_add = new QPushButton(QStringLiteral("添加目录项"), this);
-    m_add->setToolTip(QStringLiteral("记录当前页面、页内位置、缩放和布局"));
+    m_add->setAccessibleName(QStringLiteral("添加目录项"));
+    m_add->setToolTip(QStringLiteral("添加目录项：记录当前页面、页内位置、缩放和布局"));
+    m_add->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     layout->addWidget(m_add);
 
     m_tree = new TreeWidget(this);
@@ -133,6 +137,12 @@ OutlinePane::OutlinePane(QWidget* parent) : QWidget(parent)
     m_tree->setRootIsDecorated(true);
     m_tree->setIndentation(14);
     m_tree->setUniformRowHeights(true);
+    m_tree->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    m_tree->setStyleSheet(QStringLiteral("QTreeWidget::item{min-height:32px;}"));
+    m_tree->header()->setMinimumSectionSize(1);
+    m_tree->header()->setStretchLastSection(false);
+    m_tree->header()->setSectionResizeMode(0,QHeaderView::Stretch);
+    m_tree->header()->setResizeContentsPrecision(80);
     m_tree->setSelectionMode(QAbstractItemView::SingleSelection);
     m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -147,6 +157,7 @@ OutlinePane::OutlinePane(QWidget* parent) : QWidget(parent)
     m_empty = new QLabel(this);
     m_empty->setTextFormat(Qt::PlainText);
     m_empty->setWordWrap(true);
+    m_empty->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     m_empty->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     layout->addWidget(m_empty, 1);
 
@@ -156,6 +167,34 @@ OutlinePane::OutlinePane(QWidget* parent) : QWidget(parent)
     });
     connect(m_tree, &QWidget::customContextMenuRequested, this, &OutlinePane::openItemMenu);
     clearOutline();
+}
+
+QSize OutlinePane::minimumSizeHint() const
+{
+    return {48, m_add->sizeHint().height() + fontMetrics().height() + 12};
+}
+
+void OutlinePane::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    const bool compact = width() < 150 || height() < 120;
+    if (compact == m_compact) return;
+    m_compact = compact;
+    m_add->setText(compact ? QStringLiteral("添加") : QStringLiteral("添加目录项"));
+    m_tree->setIndentation(compact ? 9 : 14);
+    m_tree->setStyleSheet(compact ? QStringLiteral("QTreeWidget{padding:1px;} QTreeWidget::item{min-height:24px;}") :
+                                    QStringLiteral("QTreeWidget::item{min-height:32px;}"));
+    m_tree->header()->setSectionResizeMode(0, compact ? QHeaderView::ResizeToContents : QHeaderView::Stretch);
+    m_tree->setHorizontalScrollBarPolicy(compact ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
+    updateEmptyMessage();
+}
+
+void OutlinePane::updateEmptyMessage()
+{
+    const QString full = m_hasDocument ? QStringLiteral("本 PDF 没有目录项。") : QStringLiteral("打开 PDF 后可查看目录。");
+    m_empty->setText(m_compact ? (m_hasDocument ? QStringLiteral("目录为空") : QStringLiteral("请打开 PDF")) : full);
+    m_empty->setToolTip(full);
+    m_empty->setAccessibleDescription(full);
 }
 
 void OutlinePane::activateEntry(quint64 id)
@@ -184,7 +223,7 @@ void OutlinePane::setOutline(const OutlineTree& outline, bool writable)
     m_tree->verticalScrollBar()->setValue(scrollValue);
     m_tree->setVisible(!m_outline.isEmpty());
     m_empty->setVisible(m_outline.isEmpty());
-    m_empty->setText(QStringLiteral("本 PDF 没有目录项。"));
+    updateEmptyMessage();
     setWritable(writable);
 }
 
@@ -196,7 +235,7 @@ void OutlinePane::clearOutline()
     const QSignalBlocker blocked(m_tree);
     m_tree->clear();
     m_tree->hide();
-    m_empty->setText(QStringLiteral("打开 PDF 后可查看目录。"));
+    updateEmptyMessage();
     m_empty->show();
     setWritable(false);
 }

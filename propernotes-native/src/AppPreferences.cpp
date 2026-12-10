@@ -24,7 +24,7 @@ namespace {
 constexpr qint64 MaximumSettingsBytes = 256 * 1024;
 constexpr int MaximumRoots = 32;
 constexpr int FullProfileSchemaVersion = 18;
-constexpr int SettingsSchemaVersion = 22;
+constexpr int SettingsSchemaVersion = 23;
 constexpr qsizetype MaximumNavigationLayoutBytes = 16 * 1024;
 constexpr int MaximumSeedSources = 64;
 
@@ -218,7 +218,7 @@ bool AppPreferences::validate(const AppPreferenceValues& value, QString* error)
         if (delay < MinControlsHideDelayMs || delay > MaxControlsHideDelayMs || delay % ControlsHideDelayStepMs != 0)
             return fail(error, QStringLiteral("角落控件隐藏时间须为 0–30 秒，精确到 0.1 秒。"));
     }
-    if (value.sidebarWidth < 112 || value.sidebarWidth > 1200 || value.navigationLayout.size() > MaximumNavigationLayoutBytes ||
+    if (value.sidebarWidth < MinSidebarWidth || value.sidebarWidth > MaxSidebarWidth || value.navigationLayout.size() > MaximumNavigationLayoutBytes ||
         !value.penColor.isValid() || value.penColor.alpha() != 255 ||
         !std::isfinite(value.penWidthPt) || value.penWidthPt < 0.5 || value.penWidthPt > 24)
         return fail(error, QStringLiteral("侧栏或笔样式超出当前支持范围。"));
@@ -323,7 +323,8 @@ bool AppPreferences::parseValues(const QByteArray& bytes, AppPreferenceValues& v
         return fail(error, QStringLiteral("设置文件含未知字段；未覆盖原文件。"));
     const QJsonObject backup = root.value(QStringLiteral("backup")).toObject();
     if (!root.value(QStringLiteral("theme")).isString() || !root.value(QStringLiteral("sidebarVisible")).isBool() ||
-        !integer(root.value(QStringLiteral("sidebarWidth")), 112, schemaVersion >= 20 ? 1200 : 400) ||
+        !integer(root.value(QStringLiteral("sidebarWidth")), schemaVersion >= 23 ? MinSidebarWidth : 112,
+                 schemaVersion >= 20 ? MaxSidebarWidth : 400) ||
         !root.value(QStringLiteral("penColor")).isString() ||
         !root.value(QStringLiteral("penWidthPt")).isDouble() || !root.value(QStringLiteral("backup")).isObject() ||
         !exactKeys(backup, {QStringLiteral("intervalMinutes"), QStringLiteral("retainCount"), QStringLiteral("directory"), QStringLiteral("knownDirectories")}) ||

@@ -21,6 +21,8 @@ inline constexpr int DefaultEditHistoryLimit = 100;
 inline constexpr int DefaultViewHistoryLimit = 50;
 inline constexpr int MinBookmarkZoomPercent = 25;
 inline constexpr int MaxBookmarkZoomPercent = 400;
+inline constexpr int MinSidebarWidth = 80;
+inline constexpr int MaxSidebarWidth = 1200;
 
 enum class BookmarkZoomMode { Percentage = 0, FitPage = 1, FitWidth = 2, FitHeight = 3 };
 

@@ -10,7 +10,9 @@ class QComboBox;
 class QLabel;
 class QListWidget;
 class QPushButton;
+class QResizeEvent;
 class QShowEvent;
+class QToolButton;
 
 namespace propernotes {
 
@@ -23,12 +25,14 @@ public:
     void setCurrentPage(int page);
     void setPanelPresented(bool presented);
     void clearDocument();
+    QSize minimumSizeHint() const override;
 
 signals:
     void annotationActivated(int page, const QUuid& id);
 
 protected:
     void showEvent(QShowEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     enum class Kind { Pen, Highlighter, TextBox, Highlight, Underline, Squiggly, StrikeOut,
@@ -45,12 +49,18 @@ private:
     void scheduleRefresh();
     void rebuildRows(bool locateSelection);
     void activateRow(int row);
+    void setupCompactMenu();
+    void updateRowLabels();
+    void updateMessages();
 
     static constexpr qsizetype EntriesPerGroup = 100;
     QMap<int, QVector<Entry>> m_entriesByPage;
     QVector<Entry> m_filtered;
     QTimer m_refreshTimer;
     QComboBox* m_scope = nullptr;
+    QWidget* m_filters = nullptr;
+    QWidget* m_paging = nullptr;
+    QToolButton* m_compactMenu = nullptr;
     QComboBox* m_kind = nullptr;
     QListWidget* m_list = nullptr;
     QLabel* m_count = nullptr;
@@ -64,6 +74,7 @@ private:
     bool m_hasDocument = false;
     bool m_dirty = false;
     bool m_presented = false;
+    bool m_compact = false;
 };
 
 } // namespace propernotes

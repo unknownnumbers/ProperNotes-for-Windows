@@ -95,8 +95,8 @@ SettingsDialog::SettingsDialog(const AppPreferenceValues& value, const QString& 
     m_sidebar->setChecked(value.sidebarVisible);
     form->addRow(m_sidebar);
     m_sidebarWidth = new QSpinBox;
-    m_sidebarWidth->setRange(112, 1200);
-    m_sidebarWidth->setSuffix(QStringLiteral(" 像素"));
+    m_sidebarWidth->setRange(MinSidebarWidth, MaxSidebarWidth);
+    m_sidebarWidth->setSuffix(QStringLiteral(" 逻辑像素"));
     m_sidebarWidth->setValue(value.sidebarWidth);
     form->addRow(QStringLiteral("默认停靠宽度"), m_sidebarWidth);
     auto* panelsHelp = new QLabel(QStringLiteral("拖出上方标签可单独悬浮。拖到另一个面板中央可合并，拖到上边或下边可上下分栏。左侧图标可重新打开已关闭的面板。"));

@@ -1,20 +1,256 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NavigationPanels.h"
 #include "NavigationPanelMenu.h"
+#include "ToolIcon.h"
 #include <QAction>
 #include <QApplication>
 #include <QCursor>
 #include <QDockWidget>
 #include <QHBoxLayout>
+#include <QMenu>
+#include <QPainter>
+#include <QRegion>
+#include <QResizeEvent>
 #include <QScopedValueRollback>
 #include <QScreen>
-#include <QStyle>
+#include <QStackedWidget>
 #include <QTabBar>
-#include <QTabWidget>
 #include <QToolButton>
 #include <algorithm>
+#include <functional>
+#include <utility>
 
 namespace propernotes {
+namespace {
+
+int headerControlSize(const QFontMetrics& metrics)
+{
+    return std::max(32, metrics.height() + 10);
+}
+
+class HeaderTabs final : public QTabBar {
+public:
+    using QTabBar::QTabBar;
+
+    void setCurrentOnly(bool currentOnly)
+    {
+        if (m_currentOnly == currentOnly) return;
+        m_currentOnly = currentOnly;
+        setUsesScrollButtons(!currentOnly);
+        updateGeometry();
+        update();
+    }
+
+    int visibleTabAt(QPoint point) const
+    {
+        if (!rect().contains(point)) return -1;
+        return m_currentOnly ? currentIndex() : tabAt(point);
+    }
+
+    QSize minimumSizeHint() const override
+    {
+        if (m_currentOnly) return {1, headerControlSize(fontMetrics())};
+        return QTabBar::minimumSizeHint();
+    }
+
+protected:
+    QSize tabSizeHint(int index) const override
+    {
+        return {fontMetrics().horizontalAdvance(tabText(index)) + 24, headerControlSize(fontMetrics())};
+    }
+
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        // Native scroll buttons occupy part of the bar at narrow widths.
+        QRegion tabArea(rect());
+        for (auto* button : findChildren<QToolButton*>(QString(), Qt::FindDirectChildrenOnly)) {
+            if (button->isVisible()) tabArea -= button->geometry();
+        }
+        painter.setClipRegion(tabArea);
+        const int hovered = underMouse() ? visibleTabAt(mapFromGlobal(QCursor::pos())) : -1;
+        for (int i = 0; i < count(); ++i) {
+            if (!isTabVisible(i) || (m_currentOnly && i != currentIndex())) continue;
+            QRect cell = m_currentOnly ? rect() : tabRect(i);
+            cell.setTop(0);
+            cell.setBottom(height() - 1);
+            const auto face = cell.adjusted(1, 2, -1, -2);
+            const bool selected = i == currentIndex();
+            if (selected || i == hovered) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(palette().color(selected ? QPalette::Highlight : QPalette::Window));
+                painter.drawRoundedRect(face, 4, 4);
+            }
+            painter.setPen(palette().color(selected ? QPalette::HighlightedText : QPalette::Text));
+            painter.drawText(cell, Qt::AlignCenter, fontMetrics().elidedText(
+                tabText(i), elideMode(), std::max(0, cell.width() - (m_currentOnly ? 2 : 12))));
+            if (selected && hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange)) {
+                painter.setBrush(Qt::NoBrush);
+                painter.setPen(QPen(palette().color(QPalette::Text), 1, Qt::DotLine));
+                painter.drawRoundedRect(face.adjusted(1, 1, -1, -1), 3, 3);
+            }
+        }
+    }
+private:
+    bool m_currentOnly = false;
+};
+
+class PanelHeader final : public QWidget {
+public:
+    PanelHeader(NavigationPanels* host, std::function<NavigationPanels::Panel()> currentPanel, QDockWidget* dock)
+        : QWidget(dock)
+    {
+        auto* row = new QHBoxLayout(this);
+        row->setSizeConstraint(QLayout::SetNoConstraint);
+        row->setContentsMargins(4, 2, 4, 3);
+        row->setSpacing(0);
+        tabs = new HeaderTabs(this);
+        tabs->setObjectName(QStringLiteral("navigationHeaderTabs"));
+        tabs->setExpanding(false);
+        tabs->setDrawBase(false);
+        tabs->setUsesScrollButtons(true);
+        tabs->setElideMode(Qt::ElideRight);
+        tabs->setMouseTracking(true);
+        tabs->setAttribute(Qt::WA_Hover);
+        tabs->setFocusPolicy(Qt::StrongFocus);
+        tabs->setAccessibleName(QStringLiteral("导航栏目"));
+        tabs->setToolTip(QStringLiteral("点选切换栏目，拖动标签移动栏目，拖动空白处移动整组。"));
+        tabs->setStyleSheet(QStringLiteral("QTabBar QToolButton{padding:0;background:palette(base);}"));
+        row->addWidget(tabs);
+
+        handle = new QWidget(this);
+        handle->setMinimumWidth(20);
+        handle->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        handle->setCursor(Qt::OpenHandCursor);
+        handle->setAccessibleName(QStringLiteral("移动整组栏目"));
+        handle->setToolTip(QStringLiteral("拖动空白处可移动整组，拖到其他栏目可合并为标签。"));
+        row->addWidget(handle, 1);
+
+        menu = createPanelMergeButton(host, std::move(currentPanel), this);
+        toggle = new QToolButton(this);
+        closeTab = new QToolButton(this);
+        toggle->setToolTip(QStringLiteral("切换悬浮／停靠"));
+        closeTab->setToolTip(QStringLiteral("关闭当前栏目"));
+        const QString buttonStyle = QStringLiteral(
+            "QToolButton{background:transparent;border:1px solid transparent;border-radius:4px;padding:0;margin:0;}"
+            "QToolButton:hover,QToolButton:pressed{background:palette(highlight);}"
+            "QToolButton:focus{border-color:palette(window-text);}"
+            "QToolButton::menu-indicator{width:0;height:0;image:none;}");
+        for (auto* button : {menu, toggle, closeTab}) {
+            button->setAutoRaise(true);
+            button->setFocusPolicy(Qt::StrongFocus);
+            button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+            if (button != menu) button->setAccessibleName(button->toolTip());
+            button->setStyleSheet(buttonStyle);
+            row->addWidget(button, 0, Qt::AlignVCenter);
+        }
+        connect(menu->menu(), &QMenu::aboutToShow, this, [this, dock] {
+            // createPanelMergeButton repopulates its menu on every opening.
+            if (!m_compact) return;
+            auto* popup = menu->menu();
+            popup->addSeparator();
+            if (m_currentOnly) {
+                popup->addSection(QStringLiteral("切换栏目"));
+                for (int i = 0; i < tabs->count(); ++i) {
+                    if (!tabs->isTabVisible(i)) continue;
+                    auto* choice = popup->addAction(tabs->tabText(i));
+                    choice->setCheckable(true);
+                    choice->setChecked(i == tabs->currentIndex());
+                    const auto id = tabs->tabData(i);
+                    connect(choice, &QAction::triggered, this, [this, id] {
+                        for (int tab = 0; tab < tabs->count(); ++tab) {
+                            if (tabs->tabData(tab) == id && tabs->isTabVisible(tab)) {
+                                tabs->setCurrentIndex(tab);
+                                break;
+                            }
+                        }
+                    });
+                }
+                popup->addSeparator();
+            }
+            auto* placement = popup->addAction(dock->isFloating() ? QStringLiteral("停靠整组栏目")
+                                                                  : QStringLiteral("悬浮整组栏目"));
+            connect(placement, &QAction::triggered, toggle, &QToolButton::click, Qt::QueuedConnection);
+            auto* close = popup->addAction(closeTab->toolTip());
+            connect(close, &QAction::triggered, closeTab, &QToolButton::click, Qt::QueuedConnection);
+        });
+        refresh();
+    }
+
+    QSize minimumSizeHint() const override
+    {
+        // One active tab, the menu, a small grip and the layout margins. The
+        // dock must advertise this limit even while showing its full header.
+        return {headerControlSize(fontMetrics()) + 48, sizeHint().height()};
+    }
+
+    HeaderTabs* tabs = nullptr;
+    QWidget* handle = nullptr;
+    QToolButton* toggle = nullptr;
+    QToolButton* closeTab = nullptr;
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QWidget::resizeEvent(event);
+        fitControls();
+    }
+
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), palette().brush(QPalette::Base));
+        auto separator = palette().color(QPalette::Text);
+        separator.setAlpha(45);
+        painter.fillRect(0, height() - 1, width(), 1, separator);
+    }
+
+    void changeEvent(QEvent* event) override
+    {
+        QWidget::changeEvent(event);
+        if (closeTab && (event->type() == QEvent::PaletteChange || event->type() == QEvent::FontChange ||
+                         event->type() == QEvent::StyleChange))
+            refresh();
+    }
+
+private:
+    void fitControls()
+    {
+        if (!closeTab) return;
+        const int extent = headerControlSize(fontMetrics());
+        m_compact = width() < 3 * extent + 112;
+        m_currentOnly = width() < extent + 100;
+        toggle->setVisible(!m_compact);
+        closeTab->setVisible(!m_compact);
+        tabs->setCurrentOnly(m_currentOnly);
+        handle->setMinimumWidth(m_compact ? 8 : 20);
+        auto* row = static_cast<QHBoxLayout*>(layout());
+        row->setStretch(0, m_currentOnly ? 1 : 0);
+        row->setStretch(1, m_currentOnly ? 0 : 1);
+    }
+
+    void refresh()
+    {
+        const int extent = headerControlSize(fontMetrics());
+        tabs->setFixedHeight(extent);
+        for (auto* button : {menu, toggle, closeTab}) {
+            button->setFixedSize(extent, extent);
+            button->setIconSize(QSize(18, 18));
+        }
+        menu->setIcon(uiIcon(QStringLiteral("ellipsis"), palette()));
+        toggle->setIcon(uiIcon(QStringLiteral("panel-float"), palette()));
+        closeTab->setIcon(uiIcon(QStringLiteral("panel-close"), palette()));
+        fitControls();
+        updateGeometry();
+        update();
+    }
+
+    QToolButton* menu = nullptr;
+    bool m_compact = false;
+    bool m_currentOnly = false;
+};
+}
 
 NavigationPanels::NavigationPanels(QWidget* outline, QWidget* pages, QWidget* annotations, QWidget* parent)
     : QMainWindow(parent), m_contents{outline, pages, annotations}
@@ -37,63 +273,28 @@ NavigationPanels::NavigationPanels(QWidget* outline, QWidget* pages, QWidget* an
         entry->setToolTip(QStringLiteral("显示或收起%1面板").arg(titles[i]));
         connect(entry, &QAction::triggered, this, [this, i](bool open) { openPanel(Panel(i), open); });
 
-        // The real page tabs and their corner controls form the dock's only header.
-        // Qt uses the custom title widget's layout sizeHint even when it is hidden.
-        auto* emptyTitle = new QWidget(dock);
-        auto* emptyLayout = new QHBoxLayout(emptyTitle);
-        emptyLayout->setContentsMargins(0, 0, 0, 0);
-        dock->setTitleBarWidget(emptyTitle);
-
-        auto* tabs = g.tabs = new QTabWidget(dock);
-        tabs->setDocumentMode(true);
-        tabs->setTabBarAutoHide(false);
-        tabs->setUsesScrollButtons(true);
-        tabs->setElideMode(Qt::ElideRight);
-        auto* bar = tabs->tabBar();
-        bar->setObjectName(QStringLiteral("navigationHeaderTabs"));
-        bar->setExpanding(false);
-        bar->setFocusPolicy(Qt::StrongFocus);
-        bar->setAccessibleName(QStringLiteral("导航栏目"));
-        bar->setToolTip(QStringLiteral("点选切换栏目，拖动标签移动栏目，拖动空白处移动整组。"));
-        // QTabWidget caps the height of a corner widget to the tab size hint.
-        // Leave enough room for the menu button and the native tab base.
-        bar->setStyleSheet(QStringLiteral("QTabBar#navigationHeaderTabs::tab{min-height:36px;}"
-                                          "QTabBar#navigationHeaderTabs QToolButton{padding:0;}"));
-        dock->setWidget(tabs);
-
-        auto* controls = new QWidget(tabs);
-        auto* row = new QHBoxLayout(controls);
-        row->setContentsMargins(0, 0, 2, 0);
-        row->setSpacing(0);
-        g.handle = new QWidget(controls);
-        g.handle->setFixedWidth(24);
-        g.handle->setCursor(Qt::OpenHandCursor);
-        g.handle->setAccessibleName(QStringLiteral("移动整组栏目"));
-        g.handle->setToolTip(QStringLiteral("拖动空白处可移动整组，拖到其他栏目可合并为标签。"));
-        row->addWidget(g.handle);
-        auto* menu = createPanelMergeButton(this, [this, i] { return currentPanel(i); }, controls);
-        menu->setStyleSheet(QStringLiteral("QToolButton{padding:0;}QToolButton::menu-indicator{width:0;height:0;}"));
-        row->addWidget(menu);
-        const auto titleButton = [this, row, controls](QStyle::StandardPixmap icon, const QString& label) {
-            auto* button = new QToolButton(controls);
-            button->setIcon(style()->standardIcon(icon));
-            button->setToolTip(label);
-            button->setAccessibleName(label);
-            button->setAutoRaise(true);
-            button->setFixedSize(27, 30);
-            button->setStyleSheet(QStringLiteral("QToolButton{padding:2px;}"));
-            row->addWidget(button);
-            return button;
-        };
-        auto* toggle = titleButton(QStyle::SP_TitleBarNormalButton, QStringLiteral("切换悬浮／停靠"));
-        connect(toggle, &QToolButton::clicked, dock, [dock] { dock->setFloating(!dock->isFloating()); dock->show(); });
-        auto* close = titleButton(QStyle::SP_TitleBarCloseButton, QStringLiteral("关闭当前栏目"));
-        connect(close, &QToolButton::clicked, this, [this, i] {
+        g.pages = new QStackedWidget(dock);
+        g.pages->setFrameShape(QFrame::NoFrame);
+        g.pages->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+        dock->setWidget(g.pages);
+        auto* header = new PanelHeader(this, [this, i] { return currentPanel(i); }, dock);
+        g.header = header;
+        g.bar = header->tabs;
+        g.handle = header->handle;
+        dock->setTitleBarWidget(header);
+        connect(header->toggle, &QToolButton::clicked, dock, [dock] {
+            dock->setFloating(!dock->isFloating());
+            dock->show();
+        });
+        connect(header->closeTab, &QToolButton::clicked, this, [this, i] {
             const auto panel = currentPanel(i);
             if (panel != Count) openPanel(panel, false);
         });
-        tabs->setCornerWidget(controls, Qt::TopRightCorner);
-        connect(g.tabs, &QTabWidget::currentChanged, this, [this] { syncGroups(); });
+        connect(g.bar, &QTabBar::currentChanged, this, [this, i](int index) {
+            const Panel panel = panelAt(i, index);
+            if (panel != Count) m_groups[i].pages->setCurrentWidget(m_contents[panel]);
+            syncGroups();
+        });
         connect(dock, &QDockWidget::visibilityChanged, this, [this] { syncGroups(); });
         connect(dock, &QDockWidget::dockLocationChanged, this, &NavigationPanels::layoutEdited);
         connect(dock, &QDockWidget::topLevelChanged, this, &NavigationPanels::layoutEdited);
@@ -109,7 +310,7 @@ NavigationPanels::~NavigationPanels()
     stopDrag();
     m_changing = true;
     for (auto& g : m_groups) {
-        disconnect(g.tabs, nullptr, this, nullptr);
+        disconnect(g.bar, nullptr, this, nullptr);
         disconnect(g.dock, nullptr, this, nullptr);
     }
 }
@@ -118,21 +319,55 @@ int NavigationPanels::groupOf(Panel panel) const
 {
     if (panel >= 0 && panel < Count) {
         for (int i = 0; i < Count; ++i)
-            if (m_groups[i].tabs->indexOf(m_contents[panel]) >= 0) return i;
+            if (tabIndex(i, panel) >= 0) return i;
     }
     return -1;
 }
 
+NavigationPanels::Panel NavigationPanels::panelAt(int group, int index) const
+{
+    bool ok = false;
+    const int id = m_groups[group].bar->tabData(index).toInt(&ok);
+    return ok && id >= 0 && id < Count ? Panel(id) : Count;
+}
+
+int NavigationPanels::tabIndex(int group, Panel panel) const
+{
+    for (int i = 0; i < m_groups[group].bar->count(); ++i)
+        if (panelAt(group, i) == panel) return i;
+    return -1;
+}
+
+int NavigationPanels::tabAtGlobal(int group, const QPoint& global) const
+{
+    const auto* bar = static_cast<const HeaderTabs*>(m_groups[group].bar);
+    return bar->visibleTabAt(bar->mapFromGlobal(global));
+}
+
+void NavigationPanels::clearTabs(int group)
+{
+    auto& g = m_groups[group];
+    while (g.bar->count()) g.bar->removeTab(0);
+    while (g.pages->count()) g.pages->removeWidget(g.pages->widget(0));
+}
+
+void NavigationPanels::selectPanel(int group, Panel panel)
+{
+    const int index = tabIndex(group, panel);
+    if (index < 0 || panel == Count) return;
+    auto& g = m_groups[group];
+    g.bar->setCurrentIndex(index);
+    g.pages->setCurrentWidget(m_contents[panel]);
+}
+
 NavigationPanels::Panel NavigationPanels::currentPanel(int group) const
 {
-    const auto* widget = m_groups[group].tabs->currentWidget();
-    for (int i = 0; i < Count; ++i) if (widget == m_contents[i]) return Panel(i);
-    return Count;
+    return panelAt(group, m_groups[group].bar->currentIndex());
 }
 
 QString NavigationPanels::groupTitle(int group) const
 {
-    const auto* tabs = m_groups[group].tabs;
+    const auto* tabs = m_groups[group].bar;
     QStringList names;
     for (int i = 0; i < tabs->count(); ++i) if (tabs->isTabVisible(i)) names.append(tabs->tabText(i));
     return names.join(QStringLiteral("、"));
@@ -163,13 +398,18 @@ void NavigationPanels::moveTab(Panel panel, int group)
     const int previous = groupOf(panel);
     if (previous == group) return;
     if (previous >= 0) {
-        auto* tabs = m_groups[previous].tabs;
-        tabs->removeTab(tabs->indexOf(m_contents[panel]));
+        auto& old = m_groups[previous];
+        old.bar->removeTab(tabIndex(previous, panel));
+        old.pages->removeWidget(m_contents[panel]);
         if (groupTitle(previous).isEmpty()) m_groups[previous].dock->hide();
     }
-    auto* tabs = m_groups[group].tabs;
-    const int index = tabs->addTab(m_contents[panel], m_actions[panel]->text());
-    tabs->setTabVisible(index, m_open[panel]);
+    auto& g = m_groups[group];
+    g.pages->addWidget(m_contents[panel]);
+    const int index = g.bar->addTab(m_actions[panel]->text());
+    g.bar->setTabData(index, int(panel));
+    g.bar->setTabVisible(index, m_open[panel]);
+    // The first addTab can become current before its stable panel ID is assigned.
+    if (currentPanel(group) == panel) g.pages->setCurrentWidget(m_contents[panel]);
 }
 
 void NavigationPanels::activate(Panel panel)
@@ -178,8 +418,8 @@ void NavigationPanels::activate(Panel panel)
     if (i < 0) return;
     auto& g = m_groups[i];
     m_open[panel] = true;
-    g.tabs->setTabVisible(g.tabs->indexOf(m_contents[panel]), true);
-    g.tabs->setCurrentWidget(m_contents[panel]);
+    g.bar->setTabVisible(tabIndex(i, panel), true);
+    selectPanel(i, panel);
     g.dock->show();
     g.dock->raise();
     if (g.dock->isFloating()) g.dock->activateWindow();
@@ -194,8 +434,7 @@ void NavigationPanels::openPanel(Panel panel, bool open)
         if (open) activate(panel);
         else {
             m_open[panel] = false;
-            auto* tabs = m_groups[i].tabs;
-            tabs->setTabVisible(tabs->indexOf(m_contents[panel]), false);
+            m_groups[i].bar->setTabVisible(tabIndex(i, panel), false);
             if (groupTitle(i).isEmpty()) m_groups[i].dock->hide();
         }
     }
@@ -232,15 +471,15 @@ void NavigationPanels::mergePanels(Panel source, Panel target)
 bool NavigationPanels::canFloatPanel(Panel panel) const
 {
     const int group = groupOf(panel);
-    return group >= 0 && (!m_groups[group].dock->isFloating() || m_groups[group].tabs->count() > 1);
+    return group >= 0 && (!m_groups[group].dock->isFloating() || m_groups[group].bar->count() > 1);
 }
 
 int NavigationPanels::takeAsGroup(Panel panel, bool whole)
 {
     const int old = groupOf(panel);
-    if (old < 0 || whole || m_groups[old].tabs->count() == 1) return old;
+    if (old < 0 || whole || m_groups[old].bar->count() == 1) return old;
     for (int i = 0; i < Count; ++i) {
-        if (m_groups[i].tabs->count() == 0) {
+        if (m_groups[i].bar->count() == 0) {
             moveTab(panel, i);
             return i;
         }
@@ -287,8 +526,8 @@ void NavigationPanels::setAllOpen(bool open)
         QScopedValueRollback guard(m_changing, true);
         m_open.fill(open);
         for (auto& g : m_groups) {
-            for (int i = 0; i < g.tabs->count(); ++i) g.tabs->setTabVisible(i, open);
-            g.dock->setVisible(open && g.tabs->count() > 0);
+            for (int i = 0; i < g.bar->count(); ++i) g.bar->setTabVisible(i, open);
+            g.dock->setVisible(open && g.bar->count() > 0);
         }
         if (open) activate(Pages);
     }
@@ -300,7 +539,7 @@ void NavigationPanels::setDockWidths(int width)
     QList<QDockWidget*> docks;
     QList<int> widths;
     for (auto& g : m_groups) {
-        if (!g.tabs->count() || g.dock->isHidden() || g.dock->isFloating()) continue;
+        if (!g.bar->count() || g.dock->isHidden() || g.dock->isFloating()) continue;
         const auto area = dockWidgetArea(g.dock);
         if (area != Qt::LeftDockWidgetArea && area != Qt::RightDockWidgetArea) continue;
         docks.append(g.dock);

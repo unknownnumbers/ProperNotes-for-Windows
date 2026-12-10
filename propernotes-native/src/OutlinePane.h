@@ -7,6 +7,7 @@
 
 class QLabel;
 class QPushButton;
+class QResizeEvent;
 
 namespace propernotes {
 
@@ -18,11 +19,15 @@ public:
     void setOutline(const OutlineTree& outline, bool writable);
     void clearOutline();
     void setWritable(bool writable);
+    QSize minimumSizeHint() const override;
 
 signals:
     void addRequested();
     void entryActivated(const propernotes::OutlineEntry& entry);
     void outlineEdited(const OutlineTree& proposed, const QString& description);
+
+protected:
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     class TreeWidget;
@@ -31,6 +36,7 @@ private:
     void openItemMenu(const QPoint& position);
     void activateEntry(quint64 id);
     void offerMove(quint64 sourceId, quint64 targetId, DropPlace place);
+    void updateEmptyMessage();
 
     OutlineTree m_outline;
     TreeWidget* m_tree = nullptr;
@@ -39,6 +45,7 @@ private:
     quint64 m_generation = 0;
     bool m_hasDocument = false;
     bool m_writable = false;
+    bool m_compact = false;
 };
 
 } // namespace propernotes

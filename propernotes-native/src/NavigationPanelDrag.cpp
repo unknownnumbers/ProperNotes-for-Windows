@@ -8,13 +8,16 @@
 #include <QMouseEvent>
 #include <QRegion>
 #include <QScopedValueRollback>
+#include <QStackedWidget>
 #include <QTabBar>
-#include <QTabWidget>
 #include <algorithm>
 
 namespace propernotes {
 namespace {
-int splitBand(const QWidget* tabs) { return std::clamp(tabs->height() / 7, 12, 34); }
+int splitBand(const QWidget* page)
+{
+    return std::min(page->height() / 2, std::clamp(page->height() / 7, 12, 34));
+}
 int edgeBand(const QWidget* host) { return std::clamp(std::min(host->width(), host->height()) / 10, 12, 40); }
 QRect edgeRect(QRect rect, Qt::DockWidgetArea edge, int size)
 {
@@ -36,26 +39,22 @@ NavigationPanels::Destination NavigationPanels::destinationAt(const QPoint& pos)
         if (g.dock != hit && !g.dock->isAncestorOf(hit)) continue;
         if (origin == i) {
             if (!m_drag.whole) {
-                const auto* bar = g.tabs->tabBar();
+                const auto* bar = g.bar;
                 if (hit == bar) {
-                    const int index = bar->tabAt(bar->mapFromGlobal(pos));
+                    const int index = tabAtGlobal(i, pos);
                     if (index >= 0) return {Drop::Reorder, i, Qt::NoDockWidgetArea, index};
                 }
             }
             if (m_drag.whole) return {};
         }
-        const QPoint local = g.tabs->mapFromGlobal(pos);
-        if (!g.dock->isFloating() && g.tabs->rect().contains(local)) {
-            const auto* page = g.tabs->currentWidget();
-            // The title and the tabs themselves always mean merge. Only the actual reading
-            // area immediately below the tab row (or at its bottom) offers a split.
-            if (page) {
-                const QRect content(page->mapTo(g.tabs, QPoint()), page->size());
-                if (edgeRect(content, Qt::TopDockWidgetArea, splitBand(g.tabs)).contains(local))
-                    return {Drop::Above, i};
-                if (edgeRect(content, Qt::BottomDockWidgetArea, splitBand(g.tabs)).contains(local))
-                    return {Drop::Below, i};
-            }
+        // Splits use a strip inside the content page. The entire separate header
+        // remains a tab merge target, irrespective of font or screen scaling.
+        if (const auto* page = g.pages->currentWidget(); page && !g.dock->isFloating()) {
+            const QPoint local = page->mapFromGlobal(pos);
+            if (edgeRect(page->rect(), Qt::TopDockWidgetArea, splitBand(page)).contains(local))
+                return {Drop::Above, i};
+            if (edgeRect(page->rect(), Qt::BottomDockWidgetArea, splitBand(page)).contains(local))
+                return {Drop::Below, i};
         }
         return origin == i ? Destination{Drop::Keep} : Destination{Drop::Tab, i};
     }
@@ -72,9 +71,9 @@ void NavigationPanels::updatePreview(const Destination& target)
 {
     m_drag.target = target;
     if (m_preview) m_preview->hide();
-    const auto& from = m_groups[groupOf(m_drag.source)];
-    const QString source = m_drag.whole ? groupTitle(groupOf(m_drag.source)) :
-        from.tabs->tabText(from.tabs->indexOf(m_contents[m_drag.source]));
+    const int origin = groupOf(m_drag.source);
+    const QString source = m_drag.whole ? groupTitle(origin) :
+        m_groups[origin].bar->tabText(tabIndex(origin, m_drag.source));
     QString prompt;
     QWidget* parent = nullptr;
     QRect area;
@@ -83,21 +82,21 @@ void NavigationPanels::updatePreview(const Destination& target)
         const auto& group = m_groups[target.group];
         parent = group.dock;
         const QString name = groupTitle(target.group);
-        const auto* page = group.tabs->currentWidget();
+        const auto* page = group.pages->currentWidget();
         if (target.type == Drop::Tab) {
             prompt = QStringLiteral("「%1」→「%2」\n松开后合并为标签").arg(source, name);
             area = parent->rect();
             if (!group.dock->isFloating() && page) {
                 const QRect content(page->mapTo(parent, QPoint()), page->size());
-                mergeMask = QRegion(area).subtracted(edgeRect(content, Qt::TopDockWidgetArea, splitBand(group.tabs)))
-                                         .subtracted(edgeRect(content, Qt::BottomDockWidgetArea, splitBand(group.tabs)));
+                mergeMask = QRegion(area).subtracted(edgeRect(content, Qt::TopDockWidgetArea, splitBand(page)))
+                                         .subtracted(edgeRect(content, Qt::BottomDockWidgetArea, splitBand(page)));
             }
         } else if (page) {
             const bool above = target.type == Drop::Above;
             prompt = above ? QStringLiteral("松开后在「%1」上方分栏").arg(name)
                            : QStringLiteral("松开后在「%1」下方分栏").arg(name);
             area = edgeRect(QRect(page->mapTo(parent, QPoint()), page->size()),
-                            above ? Qt::TopDockWidgetArea : Qt::BottomDockWidgetArea, splitBand(group.tabs));
+                            above ? Qt::TopDockWidgetArea : Qt::BottomDockWidgetArea, splitBand(page));
         }
     } else if (target.type == Drop::AtEdge) {
         parent = this;
@@ -177,15 +176,10 @@ void NavigationPanels::dropAt(const QPoint& pos)
         const QSize size = group.dock->size();
         if (target.type == Drop::Tab) {
             if (drag.whole) {
-                while (group.tabs->count()) {
-                    const auto* widget = group.tabs->widget(0);
-                    for (int i = 0; i < Count; ++i) {
-                        if (m_contents[i] == widget) { moveTab(Panel(i), target.group); break; }
-                    }
-                }
+                while (group.bar->count()) moveTab(panelAt(origin, 0), target.group);
             } else moveTab(drag.source, target.group);
         } else if (target.type == Drop::Reorder) {
-            if (target.tab >= 0) group.tabs->tabBar()->moveTab(group.tabs->indexOf(m_contents[drag.source]), target.tab);
+            if (target.tab >= 0) group.bar->moveTab(tabIndex(origin, drag.source), target.tab);
         } else {
             const int moving = takeAsGroup(drag.source, drag.whole);
             if (moving >= 0) place(moving, target, pos - drag.offset, size);
@@ -250,19 +244,19 @@ bool NavigationPanels::dragEvent(QObject* watched, QEvent* event)
     const QPoint pos = mouse->globalPosition().toPoint();
     for (int i = 0; i < Count; ++i) {
         const auto& g = m_groups[i];
-        auto* bar = g.tabs->tabBar();
-        auto* corner = g.tabs->cornerWidget(Qt::TopRightCorner);
-        if (receiver != g.handle && receiver != bar && receiver != g.tabs && receiver != corner) continue;
-        const QPoint local = g.tabs->mapFromGlobal(pos);
-        // Depending on style, the strip between the final tab and the corner
-        // controls may belong to the tab bar, the tab widget or its corner.
-        const int headerBottom = std::max(bar->geometry().bottom(), corner ? corner->geometry().bottom() : -1);
-        if (!g.tabs->rect().contains(local) || local.y() > headerBottom) continue;
-        if (qobject_cast<QAbstractButton*>(g.tabs->childAt(local))) continue;
-        const int index = receiver == bar ? bar->tabAt(bar->mapFromGlobal(pos)) : -1;
+        auto* bar = g.bar;
+        if (receiver != g.header && receiver != bar && receiver != g.handle) continue;
+        const QPoint local = g.header->mapFromGlobal(pos);
+        if (!g.header->rect().contains(local)) continue;
+        // A disabled scroll arrow or control can propagate its press to its parent.
+        // Its direct events go to the button. Consume a propagated press so the
+        // dock's own title handler cannot start a second drag on the same click.
+        for (auto* child = g.header->childAt(local); child && child != g.header; child = child->parentWidget())
+            if (qobject_cast<QAbstractButton*>(child)) return true;
+        const int index = tabAtGlobal(i, pos);
         bool whole = true;
         if (index >= 0) {
-            g.tabs->setCurrentIndex(index);
+            selectPanel(i, panelAt(i, index));
             bar->setFocus(Qt::MouseFocusReason);
             for (int other = 0; other < bar->count(); ++other) {
                 if (other != index && bar->isTabVisible(other)) { whole = false; break; }

@@ -6,8 +6,8 @@
 class QAction;
 class QDockWidget;
 class QLabel;
-class QTabWidget;
-class QToolButton;
+class QStackedWidget;
+class QTabBar;
 
 namespace propernotes {
 
@@ -37,7 +37,9 @@ protected:
 private:
     struct Group {
         QDockWidget* dock = nullptr;
-        QTabWidget* tabs = nullptr;
+        QWidget* header = nullptr;
+        QTabBar* bar = nullptr;
+        QStackedWidget* pages = nullptr;
         QWidget* handle = nullptr;
     };
     enum class Drop { None, Tab, Above, Below, AtEdge, Reorder, Keep };
@@ -58,6 +60,11 @@ private:
         Destination target;
     };
     int groupOf(Panel panel) const;
+    int tabIndex(int group, Panel panel) const;
+    int tabAtGlobal(int group, const QPoint& global) const;
+    Panel panelAt(int group, int index) const;
+    void clearTabs(int group);
+    void selectPanel(int group, Panel panel);
     Panel currentPanel(int group) const;
     QString groupTitle(int group) const;
     void moveTab(Panel panel, int group);

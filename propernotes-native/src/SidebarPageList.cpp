@@ -69,6 +69,8 @@ private:
 
 SidebarPageList::SidebarPageList(QWidget* parent) : QListWidget(parent)
 {
+    // The delegate supplies the paper gutters. Keep the narrow viewport available for the image.
+    setStyleSheet(QStringLiteral("QListWidget{padding:2px;}"));
     setItemDelegate(new PageDelegate(this));
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
@@ -109,9 +111,16 @@ void SidebarPageList::addPage(int number, QSizeF points)
     addItem(page);
 }
 
+QSize SidebarPageList::minimumSizeHint() const
+{
+    // Thumbnails and the footer are scrollable; their content width does not set the dock minimum.
+    return QSize(40, 32);
+}
+
 QSize SidebarPageList::paperSize(QSizeF points) const
 {
-    const int width = std::max(1, viewport()->width() - 2 * Margin);
+    const int sideMargin = std::min(Margin, viewport()->width() / 12);
+    const int width = std::max(1, viewport()->width() - 2 * sideMargin);
     const int height = std::min(qRound(width * 1.6), std::max(144, viewport()->height() - 58));
     return points.scaled(width, height, Qt::KeepAspectRatio).toSize().expandedTo(QSize(1, 1));
 }
@@ -137,6 +146,7 @@ QToolButton* SidebarPageList::addAppendRow(const QIcon& icon)
     button->setIcon(icon);
     button->setIconSize(QSize(20, 20));
     button->setMinimumHeight(44);
+    button->setStyleSheet(QStringLiteral("QToolButton{padding:0 3px;}"));
     button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     layout->addWidget(button, 0, Qt::AlignCenter);
     button->installEventFilter(this);

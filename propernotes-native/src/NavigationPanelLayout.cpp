@@ -8,7 +8,6 @@
 #include <QLayout>
 #include <QScopedValueRollback>
 #include <QTabBar>
-#include <QTabWidget>
 #include <algorithm>
 
 namespace propernotes {
@@ -21,12 +20,9 @@ QByteArray NavigationPanels::layoutState() const
 {
     QJsonArray groups;
     for (int g = 0; g < Count; ++g) {
-        const auto* tabs = m_groups[g].tabs;
         QJsonArray members;
-        for (int tab = 0; tab < tabs->count(); ++tab) {
-            for (int p = 0; p < Count; ++p)
-                if (m_contents[p] == tabs->widget(tab)) { members.append(p); break; }
-        }
+        for (int tab = 0; tab < m_groups[g].bar->count(); ++tab)
+            members.append(int(panelAt(g, tab)));
         groups.append(QJsonObject{{QStringLiteral("members"), members},
                                   {QStringLiteral("current"), int(currentPanel(g))}});
     }
@@ -40,15 +36,16 @@ QByteArray NavigationPanels::layoutState() const
 void NavigationPanels::resetLayout()
 {
     QScopedValueRollback guard(m_changing, true);
-    for (auto& g : m_groups) {
-        while (g.tabs->count()) g.tabs->removeTab(0);
+    for (int i = 0; i < Count; ++i) {
+        auto& g = m_groups[i];
+        clearTabs(i);
         if (g.dock->isFloating()) g.dock->setFloating(false);
         addDockWidget(Qt::LeftDockWidgetArea, g.dock);
         g.dock->hide();
     }
     m_open.fill(true);
     for (int i = 0; i < Count; ++i) moveTab(Panel(i), Pages);
-    m_groups[Pages].tabs->setCurrentWidget(m_contents[Pages]);
+    selectPanel(Pages, Pages);
     m_groups[Pages].dock->show();
     m_groups[Pages].dock->setWindowTitle(groupTitle(Pages));
 }
@@ -75,8 +72,7 @@ bool NavigationPanels::restoreGroups(const QByteArray& state)
         }
     }
     if (std::find(seen.begin(), seen.end(), false) != seen.end()) return false;
-    for (auto& g : m_groups)
-        while (g.tabs->count()) g.tabs->removeTab(0);
+    for (int g = 0; g < Count; ++g) clearTabs(g);
     for (int p = 0; p < Count; ++p) m_open[p] = open[p].toBool();
     for (int g = 0; g < Count; ++g) {
         const auto descriptor = groups[g].toObject();
@@ -84,7 +80,7 @@ bool NavigationPanels::restoreGroups(const QByteArray& state)
         for (const auto p : members) moveTab(Panel(p.toInt()), g);
         const int current = descriptor.value(QStringLiteral("current")).toInt(Count);
         if (current >= 0 && current < Count && m_open[current])
-            m_groups[g].tabs->setCurrentWidget(m_contents[current]);
+            selectPanel(g, Panel(current));
     }
     if (!restoreState(docks, LayoutVersion)) return false;
     for (int g = 0; g < Count; ++g) m_groups[g].dock->setVisible(!groupTitle(g).isEmpty());
@@ -177,10 +173,10 @@ bool NavigationPanels::restoreLegacy(const QByteArray& state)
             reposition(group.dock, floatingGroupRect[p].topLeft(), floatingGroupRect[p].size());
         }
         for (int member : groups[p])
-            group.tabs->setTabVisible(group.tabs->indexOf(m_contents[member]), m_open[member]);
+            group.bar->setTabVisible(tabIndex(p, Panel(member)), m_open[member]);
         for (int t = 0; t < groups[p].size(); ++t)
-            group.tabs->tabBar()->moveTab(group.tabs->indexOf(m_contents[groups[p][t]]), t);
-        if (m_open[selected[p]]) group.tabs->setCurrentWidget(m_contents[selected[p]]);
+            group.bar->moveTab(tabIndex(p, Panel(groups[p][t])), t);
+        if (m_open[selected[p]]) selectPanel(p, Panel(selected[p]));
         group.dock->setVisible(!groupTitle(p).isEmpty());
     }
     return true;

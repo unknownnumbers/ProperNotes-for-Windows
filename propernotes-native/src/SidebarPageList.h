@@ -15,6 +15,7 @@ public:
     explicit SidebarPageList(QWidget* parent = nullptr);
     void addPage(int number, QSizeF points);
     QToolButton* addAppendRow(const QIcon& icon);
+    QSize minimumSizeHint() const override;
     QSize paperSize(QSizeF points) const;
     qreal rasterScale(QSizeF points) const;
 

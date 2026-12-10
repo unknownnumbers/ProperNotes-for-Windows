@@ -8,6 +8,12 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
+0.3.31 aligns the navigation tabs and their window controls and adds a compact layout for narrower panels.
+
+原生 0.3.31 讓導覽分頁和視窗按鈕共用一條頂列，並支援更窄的面板。
+
+原生 0.3.31 让导航标签和窗口按钮共用一条顶栏，并支持更窄的面板。
+
 0.3.30 combines navigation tabs and window controls in a single header row.
 
 原生 0.3.30 將目錄、頁面與批注分頁移到頂列，與視窗按鈕共用一列。

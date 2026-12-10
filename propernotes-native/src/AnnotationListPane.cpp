@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "AnnotationListPane.h"
 
+#include <QAction>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
+#include <QMenu>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QShowEvent>
 #include <QSignalBlocker>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <utility>
@@ -18,8 +22,11 @@ namespace propernotes {
 AnnotationListPane::AnnotationListPane(QWidget* parent) : QWidget(parent)
 {
     auto* layout = new QVBoxLayout(this);
+    layout->setSizeConstraint(QLayout::SetNoConstraint);
     layout->setContentsMargins(0, 0, 0, 0);
-    auto* filters = new QFormLayout;
+    m_filters = new QWidget(this);
+    auto* filters = new QFormLayout(m_filters);
+    filters->setContentsMargins(0, 0, 0, 0);
     filters->setRowWrapPolicy(QFormLayout::WrapLongRows);
     m_scope = new QComboBox;
     m_scope->addItem(QStringLiteral("整份 PDF"));
@@ -34,27 +41,44 @@ AnnotationListPane::AnnotationListPane(QWidget* parent) : QWidget(parent)
         m_kind->addItem(kindName(kind), int(kind));
     m_kind->setAccessibleName(QStringLiteral("批注类型"));
     filters->addRow(QStringLiteral("类型"), m_kind);
-    layout->addLayout(filters);
+    layout->addWidget(m_filters);
+    m_compactMenu = new QToolButton(this);
+    m_compactMenu->setText(QStringLiteral("筛选"));
+    m_compactMenu->setAccessibleName(QStringLiteral("批注筛选和翻组"));
+    m_compactMenu->setPopupMode(QToolButton::InstantPopup);
+    m_compactMenu->setStyleSheet(QStringLiteral("QToolButton{padding:2px 4px;}"));
+    m_compactMenu->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    auto* menu = new QMenu(m_compactMenu);
+    m_compactMenu->setMenu(menu);
+    layout->addWidget(m_compactMenu);
+    m_compactMenu->hide();
     m_count = new QLabel;
     m_count->setTextFormat(Qt::PlainText);
     m_count->setWordWrap(true);
+    m_count->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     layout->addWidget(m_count);
     m_list = new QListWidget;
     m_list->setAccessibleName(QStringLiteral("可定位的批注"));
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->setTextElideMode(Qt::ElideRight);
+    m_list->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     layout->addWidget(m_list, 1);
     m_empty = new QLabel;
     m_empty->setTextFormat(Qt::PlainText);
     m_empty->setWordWrap(true);
-    layout->addWidget(m_empty);
-    auto* paging = new QHBoxLayout;
+    m_empty->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_empty->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    layout->addWidget(m_empty, 1);
+    m_paging = new QWidget(this);
+    auto* paging = new QHBoxLayout(m_paging);
+    paging->setContentsMargins(0, 0, 0, 0);
     m_previous = new QPushButton(QStringLiteral("上一组"));
     m_next = new QPushButton(QStringLiteral("下一组"));
     paging->addWidget(m_previous);
     paging->addWidget(m_next);
-    layout->addLayout(paging);
+    layout->addWidget(m_paging);
+    setupCompactMenu();
 
     m_refreshTimer.setSingleShot(true);
     m_refreshTimer.setInterval(120);
@@ -80,6 +104,57 @@ AnnotationListPane::AnnotationListPane(QWidget* parent) : QWidget(parent)
     connect(m_list, &QListWidget::itemActivated, this,
         [this](QListWidgetItem* item) { activateRow(m_list->row(item)); });
     clearDocument();
+}
+
+QSize AnnotationListPane::minimumSizeHint() const
+{
+    return {48, m_compactMenu->sizeHint().height() + fontMetrics().height() + 8};
+}
+
+void AnnotationListPane::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    const int fullWidth = std::max({180, m_filters->sizeHint().width(), m_paging->sizeHint().width()});
+    const bool compact = width() < fullWidth || height() < 190;
+    if (compact == m_compact) return;
+    m_compact = compact;
+    m_filters->setVisible(!compact);
+    m_paging->setVisible(!compact);
+    m_count->setVisible(!compact);
+    m_compactMenu->setVisible(compact);
+    m_list->setStyleSheet(compact ? QStringLiteral("QListWidget{padding:1px;} QListWidget::item{padding:3px 1px;margin:0;}") : QString());
+    updateRowLabels();
+    updateMessages();
+}
+
+void AnnotationListPane::setupCompactMenu()
+{
+    auto* menu = m_compactMenu->menu();
+    const auto addChoices = [menu](const QString& label, QComboBox* combo) {
+        auto* choices = menu->addMenu(label);
+        for (int index = 0; index < combo->count(); ++index) {
+            auto* action = choices->addAction(combo->itemText(index));
+            action->setCheckable(true);
+            QObject::connect(action, &QAction::triggered, combo, [combo, index] { combo->setCurrentIndex(index); });
+        }
+        QObject::connect(menu, &QMenu::aboutToShow, choices, [choices, label, combo] {
+            choices->setTitle(QStringLiteral("%1 · %2").arg(label, combo->currentText()));
+            const auto actions = choices->actions();
+            for (int index = 0; index < actions.size(); ++index)
+                actions.at(index)->setChecked(index == combo->currentIndex());
+        });
+    };
+    addChoices(QStringLiteral("范围"), m_scope);
+    addChoices(QStringLiteral("类型"), m_kind);
+    menu->addSeparator();
+    auto* count = menu->addAction(QString());
+    count->setEnabled(false);
+    connect(menu, &QMenu::aboutToShow, count, [this, count] { count->setText(m_count->text()); });
+    for (auto* button : {m_previous, m_next}) {
+        auto* action = menu->addAction(button->text());
+        connect(menu, &QMenu::aboutToShow, action, [action, button] { action->setEnabled(button->isEnabled()); });
+        connect(action, &QAction::triggered, button, &QPushButton::click);
+    }
 }
 
 QString AnnotationListPane::kindName(Kind kind)
@@ -154,7 +229,10 @@ void AnnotationListPane::setDocument(const QMap<int, PageAnnotations>& annotatio
         m_list->clear();
     }
     m_count->clear();
+    m_compactMenu->setEnabled(true);
+    m_compactMenu->setToolTip(QStringLiteral("正在整理批注…"));
     m_empty->setText(QStringLiteral("正在整理批注…"));
+    m_empty->setToolTip(m_empty->text());
     m_empty->show();
     m_list->hide();
     m_previous->setEnabled(false);
@@ -247,28 +325,51 @@ void AnnotationListPane::rebuildRows(bool locateSelection)
     const QSignalBlocker blocked(m_list);
     m_list->clear();
     for (qsizetype index = m_offset; index < end; ++index) {
-        const auto& entry = m_filtered[index];
-        QString label = QStringLiteral("第 %1 页 · %2").arg(entry.page + 1).arg(kindName(entry.kind));
-        if (entry.locked) label.append(QStringLiteral(" · 已锁定"));
-        if (!entry.snippet.isEmpty()) {
-            label.append(QLatin1Char('\n'));
-            label.append(entry.snippet);
-        }
-        auto* item = new QListWidgetItem(label, m_list);
-        item->setToolTip(label);
+        auto* item = new QListWidgetItem(m_list);
         if (index == selected) m_list->setCurrentItem(item);
     }
+    updateRowLabels();
     m_scope->setEnabled(m_hasDocument);
     m_kind->setEnabled(m_hasDocument);
+    m_compactMenu->setEnabled(m_hasDocument);
     m_previous->setEnabled(m_offset > 0);
     m_next->setEnabled(end < m_filtered.size());
     m_count->setText(m_filtered.isEmpty() ? QStringLiteral("0 条批注")
         : QStringLiteral("%1–%2 / %3 条批注").arg(m_offset + 1).arg(end).arg(m_filtered.size()));
-    m_empty->setText(!m_hasDocument ? QStringLiteral("打开 PDF 后可查看批注。")
-        : m_scope->currentIndex() == 1 ? QStringLiteral("当前页没有符合条件的批注。")
-                                     : QStringLiteral("此 PDF 没有符合条件的批注。"));
+    updateMessages();
     m_empty->setVisible(m_filtered.isEmpty());
     m_list->setVisible(!m_filtered.isEmpty());
+}
+
+void AnnotationListPane::updateRowLabels()
+{
+    for (int row = 0; row < m_list->count() && m_offset + row < m_filtered.size(); ++row) {
+        const auto& entry = m_filtered.at(m_offset + row);
+        const QString name = kindName(entry.kind);
+        QString full = QStringLiteral("第 %1 页 · %2").arg(entry.page + 1).arg(name);
+        if (entry.locked) full.append(QStringLiteral(" · 已锁定"));
+        if (!entry.snippet.isEmpty()) full += QLatin1Char('\n') + entry.snippet;
+        auto* item = m_list->item(row);
+        item->setText(m_compact ? QStringLiteral("%1\n%2 页").arg(name).arg(entry.page + 1) : full);
+        const QString html = full.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"));
+        item->setToolTip(QStringLiteral("<qt>%1</qt>").arg(html));
+        item->setData(Qt::AccessibleTextRole, full);
+    }
+}
+
+void AnnotationListPane::updateMessages()
+{
+    const QString full = !m_hasDocument ? QStringLiteral("打开 PDF 后可查看批注。")
+        : m_count->text().isEmpty() ? QStringLiteral("正在整理批注…")
+        : m_scope->currentIndex() == 1 ? QStringLiteral("当前页没有符合条件的批注。")
+                                       : QStringLiteral("此 PDF 没有符合条件的批注。");
+    m_empty->setToolTip(full);
+    m_empty->setAccessibleDescription(full);
+    if (!m_compact || m_count->text().isEmpty()) m_empty->setText(full);
+    else m_empty->setText(m_hasDocument ? QStringLiteral("无匹配批注") : QStringLiteral("请打开 PDF"));
+    const QString status = QStringLiteral("%1 · %2\n%3").arg(m_scope->currentText(), m_kind->currentText(), m_count->text());
+    m_compactMenu->setToolTip(status);
+    m_compactMenu->setAccessibleDescription(status);
 }
 
 void AnnotationListPane::activateRow(int row)
