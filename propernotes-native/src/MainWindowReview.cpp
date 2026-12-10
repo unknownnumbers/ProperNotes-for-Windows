@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "MainWindowState.h"
+#include "NavigationPanels.h"
 #include "DocumentSession.h"
 #include "SettingsDialog.h"
 #include "ThumbnailBrowser.h"
@@ -17,7 +18,6 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QSizePolicy>
-#include <QSplitter>
 #include <QStatusBar>
 #include <QToolBar>
 #include <QToolButton>
@@ -134,7 +134,7 @@ void MainWindow::buildTextReviewUi(QToolBar* toolbar, QWidget* central)
     review.selectionStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     controls->addWidget(review.selectionStatus, 1);
     auto* layout = static_cast<QVBoxLayout*>(central->layout());
-    layout->insertWidget(layout->indexOf(m_splitter), review.selectionBar);
+    layout->insertWidget(layout->indexOf(m_navigationHost), review.selectionBar);
     review.selectionBar->hide();
 
     review.copyShortcut = new QAction(m_view);
@@ -179,7 +179,7 @@ void MainWindow::buildTextReviewUi(QToolBar* toolbar, QWidget* central)
     review.results->setUniformItemSizes(true);
     review.results->setAccessibleName(QStringLiteral("正文搜索结果"));
     panelLayout->addWidget(review.results);
-    layout->insertWidget(layout->indexOf(m_splitter), review.searchPanel);
+    layout->insertWidget(layout->indexOf(m_navigationHost), review.searchPanel);
     review.searchPanel->hide();
 
     review.find = toolbar->addAction(QStringLiteral("搜索"));

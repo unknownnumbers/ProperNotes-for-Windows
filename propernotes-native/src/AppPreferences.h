@@ -24,6 +24,7 @@ struct AppPreferenceValues {
     QString theme = QStringLiteral("system");
     bool sidebarVisible = true;
     int sidebarWidth = 160;
+    QByteArray navigationLayout;
     bool uniformControlsHideDelay = true;
     int controlsHideDelayMs = DefaultControlsHideDelayMs;
     int viewHistoryHideDelayMs = DefaultControlsHideDelayMs;

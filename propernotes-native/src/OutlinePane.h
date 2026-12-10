@@ -21,7 +21,7 @@ public:
 
 signals:
     void addRequested();
-    void pageActivated(int page);
+    void entryActivated(const propernotes::OutlineEntry& entry);
     void outlineEdited(const OutlineTree& proposed, const QString& description);
 
 private:
@@ -29,6 +29,7 @@ private:
     enum class DropPlace { Before, After, Child, Root };
 
     void openItemMenu(const QPoint& position);
+    void activateEntry(quint64 id);
     void offerMove(quint64 sourceId, quint64 targetId, DropPlace place);
 
     OutlineTree m_outline;

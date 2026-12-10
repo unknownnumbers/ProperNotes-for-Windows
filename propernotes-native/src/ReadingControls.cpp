@@ -23,7 +23,7 @@
 namespace propernotes {
 ReadingControls::ReadingControls(QWidget* viewport, const QList<QAction*>& history,
                                  const QList<QAction*>& edits,
-                                 std::function<QStringList(QAction*)> historyEntries,
+                                 std::function<HistoryMenu(QAction*)> historyEntries,
                                  QAction* zoomOut, QAction* zoomIn, QMenu* viewMenu, QObject* parent)
     : QObject(parent), m_viewport(viewport), m_viewMenu(viewMenu), m_historyEntries(std::move(historyEntries))
 {
@@ -106,13 +106,14 @@ ReadingControls::ReadingControls(QWidget* viewport, const QList<QAction*>& histo
 }
 
 void ReadingControls::showHistoryMenu(Group group, QAction* action, const QPoint& position,
-                                      const QStringList& entries)
+                                      HistoryMenu history)
 {
     if (m_historyMenu) m_historyMenu->close();
     auto* menu = new QMenu(m_viewport);
     m_historyMenu = menu;
     m_historyMenuGroup = group;
     m_timers[group].stop();
+    const auto& entries = history.entries;
     const QString title = QStringLiteral("%1历史（%2）").arg(action->text()).arg(entries.size());
     menu->addSection(title);
     if (entries.isEmpty()) {
@@ -121,7 +122,8 @@ void ReadingControls::showHistoryMenu(Group group, QAction* action, const QPoint
         auto* list = new QListWidget(menu);
         list->setAccessibleName(title);
         list->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        list->setSelectionMode(QAbstractItemView::NoSelection);
+        list->setSelectionMode(QAbstractItemView::SingleSelection);
+        list->setFocusPolicy(Qt::StrongFocus);
         list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
         list->setUniformItemSizes(true);
         list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -130,7 +132,12 @@ void ReadingControls::showHistoryMenu(Group group, QAction* action, const QPoint
         for (qsizetype i = 0; i < entries.size(); ++i) {
             const QString row = QStringLiteral("%1.  %2").arg(i + 1).arg(entries[i]);
             auto* item = new QListWidgetItem(row, list);
-            item->setToolTip(entries[i]);
+            const QString hint = group == EditHistory
+                ? QStringLiteral("%1最近 %2 步").arg(action->text()).arg(i + 1)
+                : QStringLiteral("跳到这个位置");
+            item->setToolTip(hint + QLatin1Char('\n') + entries[i]);
+            item->setData(Qt::AccessibleDescriptionRole, hint);
+            if (!action->isEnabled()) item->setFlags(Qt::NoItemFlags);
             width = std::max(width, list->fontMetrics().horizontalAdvance(row));
         }
         auto* screen = QApplication::screenAt(position);
@@ -143,6 +150,20 @@ void ReadingControls::showHistoryMenu(Group group, QAction* action, const QPoint
         auto* contents = new QWidgetAction(menu);
         contents->setDefaultWidget(list);
         menu->addAction(contents);
+        const auto activate = [this, list, menu, choose = std::move(history.activate)](QListWidgetItem* item) {
+            if (m_historyMenu != menu || !item || !(item->flags() & Qt::ItemIsEnabled)) return;
+            const int steps = list->row(item) + 1;
+            menu->close();
+            if (steps > 0 && choose) choose(steps);
+        };
+        connect(list, &QListWidget::itemClicked, menu, activate);
+        connect(list, &QListWidget::itemActivated, menu, activate);
+        if (action->isEnabled()) {
+            list->setCurrentRow(0);
+            connect(menu, &QMenu::aboutToShow, list, [list] {
+                QTimer::singleShot(0, list, [list] { if (list->isVisible()) list->setFocus(Qt::PopupFocusReason); });
+            });
+        }
     }
     connect(menu, &QMenu::aboutToHide, this, [this, menu, group] {
         if (m_historyMenu == menu) {

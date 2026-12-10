@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "MainWindowState.h"
+#include "NavigationPanels.h"
 #include "FavoritesBar.h"
 #include "ReadingControls.h"
 #include "ToolIcon.h"
@@ -20,7 +21,7 @@
 #include <QMenuBar>
 #include <QSignalBlocker>
 #include <QSpinBox>
-#include <QSplitter>
+#include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -53,10 +54,10 @@ void MainWindow::buildReaderChrome()
     auto* rightDock=dockHost(readingMiddle,QStringLiteral("readerDockRight"),false);
     auto* topDock=dockHost(readingHost,QStringLiteral("readerDockTop"),true);
     auto* bottomDock=dockHost(readingHost,QStringLiteral("readerDockBottom"),true);
-    m_splitter->replaceWidget(1,readingHost);
+    m_navigationHost->takeCentralWidget();
     readingRow->addWidget(leftDock);readingRow->addWidget(m_view,1);readingRow->addWidget(rightDock);
     readingColumn->addWidget(topDock);readingColumn->addWidget(readingMiddle,1);readingColumn->addWidget(bottomDock);
-    m_splitter->setStretchFactor(1,1);
+    m_navigationHost->setCentralWidget(readingHost);
     m_favoritesBar->setDockHosts(m_view->viewport(),leftDock,rightDock,topDock,bottomDock);
     auto* edit = menuBar()->addMenu(QStringLiteral("编辑"));
     edit->addAction(m_undoAction); edit->addAction(m_redoAction); edit->addSeparator();
@@ -100,9 +101,27 @@ void MainWindow::buildReaderChrome()
     });
     m_readingControls = new ReadingControls(m_view->viewport(), {m_backAction,m_forwardAction},
         {m_undoAction,m_redoAction}, [this](QAction* action) {
-            if (action == m_undoAction || action == m_redoAction)
-                return editHistoryEntries(action == m_redoAction);
-            return viewHistoryLabels(action == m_backAction ? -1 : 1);
+            const bool edit = action == m_undoAction || action == m_redoAction;
+            const bool forward = action == m_redoAction || action == m_forwardAction;
+            const int direction = forward ? 1 : -1;
+            ReadingControls::HistoryMenu menu;
+            menu.entries = edit ? editHistoryEntries(forward) : viewHistoryLabels(direction);
+            const quint64 generation = m_documentGeneration;
+            const quint64 revision = edit ? m_contentRevision : m_viewHistoryRevision;
+            menu.activate = [this, action, edit, forward, direction, generation, revision,
+                             count = menu.entries.size()](int steps) {
+                if (steps < 1 || steps > count || m_fileBusy || m_closingAll) return;
+                const auto available = forward ? m_editRedo.size() : m_editUndo.size();
+                if (generation != m_documentGeneration || m_view->hasActiveGesture() ||
+                    (edit ? revision != m_contentRevision || available != count : revision != m_viewHistoryRevision)) {
+                    statusBar()->showMessage(QStringLiteral("历史记录已变化，请重新打开列表。"), 4000);
+                    return;
+                }
+                if (!action->isEnabled()) return;
+                if (edit) editHistory(forward, steps);
+                else navigateHistory(direction * steps);
+            };
+            return menu;
         }, m_zoomOutAction, m_zoomInAction, viewMenu, this);
     for (auto* action : {m_backAction,m_forwardAction})
         connect(action, &QAction::triggered, m_readingControls, &ReadingControls::revealHistory);
@@ -127,7 +146,8 @@ void MainWindow::buildReaderChrome()
         button->setAccessibleName(action->text()); railLayout->addWidget(button); return button;
     };
     railButton(m_openAction); railButton(m_saveAction);
-    railButton(m_sidebarAction);
+    for (auto panel : {NavigationPanels::Outline, NavigationPanels::Pages, NavigationPanels::Annotations})
+        railButton(m_navigationHost->action(panel));
     railButton(m_review->find);
     railLayout->addStretch(1);
     railButton(m_followAction);
@@ -146,10 +166,10 @@ void MainWindow::buildReaderChrome()
     auto* settings = menuBar()->addMenu(QStringLiteral("设置")); settings->addAction(m_settingsAction); settings->addAction(m_backupsAction);
     view->addSeparator();view->addAction(m_fullScreenAction);view->addAction(m_followAction);
     auto* layout = static_cast<QVBoxLayout*>(centralWidget()->layout());
-    const int index = layout->indexOf(m_splitter); layout->removeWidget(m_splitter);
+    const int index = layout->indexOf(m_navigationHost); layout->removeWidget(m_navigationHost);
     auto* reader = new QWidget;
     auto* row = new QHBoxLayout(reader); row->setContentsMargins(0,0,0,0); row->setSpacing(0);
-    row->addWidget(rail); row->addWidget(m_splitter,1); layout->insertWidget(index,reader,1);
+    row->addWidget(rail); row->addWidget(m_navigationHost,1); layout->insertWidget(index,reader,1);
     // Page selection stays available above the canvas, independent of the
     // transient zoom/history groups. It uses the same navigation command.
     auto* pages = new QFrame(m_view->viewport()); pages->setObjectName(QStringLiteral("readerPagePicker"));
@@ -198,7 +218,9 @@ void MainWindow::commitChromePageNumber()
 void MainWindow::refreshReaderChrome()
 {
     if (!m_palettePinAction) return;
-    for (const auto& item : QList<QPair<QAction*,QString>>{{m_openAction,"open"},{m_saveAction,"save"},{m_settingsAction,"settings"},{m_sidebarAction,"pages"},
+    for (const auto& item : QList<QPair<QAction*,QString>>{{m_openAction,"open"},{m_saveAction,"save"},{m_settingsAction,"settings"},
+            {m_navigationHost->action(NavigationPanels::Outline),"list"}, {m_navigationHost->action(NavigationPanels::Pages),"pages"},
+            {m_navigationHost->action(NavigationPanels::Annotations),"annotation-note"},
             {m_followAction,"mouse"},{m_backAction,"back"},{m_forwardAction,"forward"},{m_undoAction,"undo"},{m_redoAction,"redo"},
             {m_zoomOutAction,"minus"},{m_zoomInAction,"zoom-in"},{m_overviewAction,"overview"},{m_review->find,"search"}})
         item.first->setIcon(uiIcon(item.second,palette()));

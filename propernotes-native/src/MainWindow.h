@@ -5,12 +5,15 @@
 #include "AppPreferences.h"
 #include "BackupStore.h"
 #include "DocumentView.h"
+#include "SidebarPageList.h"
 #include "OutlineData.h"
 #include "PdfDocument.h"
 
 #include <QMainWindow>
 #include <QIcon>
 #include <QMap>
+#include <QPair>
+#include <QSet>
 #include <QByteArray>
 #include <QPointer>
 #include <atomic>
@@ -31,12 +34,10 @@ class QScrollArea;
 class QSpinBox;
 class QLineEdit;
 class QIntValidator;
-class QSplitter;
 class QThread;
 class QTimer;
 class QToolButton;
 class QTabBar;
-class QTabWidget;
 class QMenu;
 class QToolBar;
 
@@ -48,6 +49,7 @@ struct DocumentSession;
 class WorkspaceStore;
 class FavoritesBar;
 class AnnotationListPane;
+class NavigationPanels;
 class ReadingControls;
 class OutlinePane;
 struct FavoriteTool;
@@ -66,6 +68,8 @@ protected:
 
 private:
     void buildUi();
+    bool pagesPanelVisible() const;
+    void captureNavigationPreferences(AppPreferenceValues& values, bool keepVisibility = false) const;
     void buildTextReviewUi(QToolBar* toolbar, QWidget* central);
     void updateTextReviewUi();
     void requestTextPage(int page);
@@ -102,8 +106,16 @@ private:
         QMap<int, PageAnnotations> beforeAnnotations;
         QMap<int, PageAnnotations> afterAnnotations;
     };
+    struct HistoryJump {
+        bool redo = false;
+        int steps = 0;
+        int focusPage = -1;
+        QMap<int, PageAnnotations> annotations;
+        QSet<int> touchedPages;
+        QVector<QPair<int, int>> pageChanges; // index and signed page-count change, in replay order
+    };
     void performStructureEdit(StructureEdit edit, const QString& reason,
-                              std::function<bool(PdfDocument&)> operation, std::optional<bool> redo = {});
+                              std::function<bool(PdfDocument&)> operation, std::optional<HistoryJump> history = {});
     void beginOpen(const QString& path, std::optional<PaperPageOptions> creation = {});
     void resolveUnsaved(const std::function<void()>& continuation);
     void saveFile(bool saveAs, std::function<void()> afterSuccess = {});
@@ -127,7 +139,9 @@ private:
     void applyEditHistoryLimit();
     QStringList editHistoryEntries(bool redo) const;
     void refreshDirtyState();
-    void editHistory(bool redo);
+    void editHistory(bool redo, int steps = 1);
+    void refreshHistoryPages(const QSet<int>& pages);
+    void locateHistoryAnnotation(const EditRecord& record, bool redo);
     void copySelectedObjects(bool cut);
     void pasteObjects();
     void updateObjectClipboardUi();
@@ -150,10 +164,10 @@ private:
     void refreshSidebarPreview();
     void finishFileOperation();
     void loadPreferences(bool reopenSettings = false);
-    void applyPreferences(const AppPreferenceValues& values);
+    void applyPreferences(const AppPreferenceValues& values, bool restoreNavigation = false);
     void syncStrokeStyleControls(const ToolPreferences& tools, qreal penWidth);
     void applyTheme();
-    void persistPreferences(AppPreferenceValues values, bool migrate = false);
+    void persistPreferences(AppPreferenceValues values, bool migrate = false, bool fromSettings = false);
     void openSettings(bool backupManager = false);
     void scheduleBackup(int delayMs = -1);
     void createBackup(bool manual);
@@ -190,9 +204,8 @@ private:
     bool finishPendingDefaultChange(bool success);
 
     DocumentView* m_view = nullptr;
-    QListWidget* m_pages = nullptr;
-    QTabWidget* m_navigationTabs = nullptr;
-    enum NavigationTab { OutlineTab, PagesTab, AnnotationsTab };
+    SidebarPageList* m_pages = nullptr;
+    NavigationPanels* m_navigationHost = nullptr;
     OutlinePane* m_outlinePane = nullptr;
     QPointer<QToolButton> m_appendPage;
     AnnotationListPane* m_annotationList = nullptr;
@@ -211,8 +224,6 @@ private:
     QLabel* m_pageLabel = nullptr;
     QLabel* m_documentBanner = nullptr;
     QLabel* m_preferencesBanner = nullptr;
-    QSplitter* m_splitter = nullptr;
-    QWidget* m_navigation = nullptr;
     QAction* m_openAction = nullptr;
     QAction* m_newPaperAction = nullptr;
     QAction* m_insertPaperAction = nullptr;
@@ -255,7 +266,6 @@ private:
     QAction* m_sensitivityField = nullptr;
     QAction* m_settingsAction = nullptr;
     QAction* m_backupsAction = nullptr;
-    QAction* m_sidebarAction = nullptr;
     QTimer* m_renderTimer = nullptr;
     QTimer* m_sidebarTimer = nullptr;
     QTimer* m_backupTimer = nullptr;
@@ -347,6 +357,7 @@ private:
     qsizetype m_historyBytes = 0;
     QVector<DocumentView::ViewState> m_viewHistory;
     int m_viewHistoryIndex = -1;
+    quint64 m_viewHistoryRevision = 0;
     bool m_restoringView = false;
     QString m_lastViewReason;
     qint64 m_lastViewChangeMs = 0;
@@ -354,7 +365,6 @@ private:
     QPointer<ThumbnailBrowser> m_thumbnailBrowser;
     quint64 m_sidebarRequest = 0;
     bool m_sidebarRequestBusy = false;
-    QIcon m_sidebarPlaceholder;
     QSet<int> m_sidebarReady;
     QVector<int> m_sidebarIcons;
     int m_sidebarPendingPage = -1;

@@ -19,9 +19,13 @@ namespace propernotes {
 class ReadingControls final : public QObject {
     Q_OBJECT
 public:
+    struct HistoryMenu {
+        QStringList entries;
+        std::function<void(int)> activate;
+    };
     ReadingControls(QWidget* viewport, const QList<QAction*>& history,
                     const QList<QAction*>& edits,
-                    std::function<QStringList(QAction*)> historyEntries,
+                    std::function<HistoryMenu(QAction*)> historyEntries,
                     QAction* zoomOut, QAction* zoomIn, QMenu* viewMenu, QObject* parent);
     void setHideDelaysMs(int viewHistoryMs, int editHistoryMs, int zoomMs);
     void setPagePicker(QWidget* picker);
@@ -39,7 +43,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 private:
     enum Group { ViewHistory, EditHistory, Zoom, GroupCount };
-    void showHistoryMenu(Group group, QAction* action, const QPoint& position, const QStringList& entries);
+    void showHistoryMenu(Group group, QAction* action, const QPoint& position, HistoryMenu history);
     void place();
     void reveal(int group, bool automatic = false);
     void schedule(int group);
@@ -51,7 +55,7 @@ private:
     QToolButton* m_reveal[GroupCount]{};
     QToolButton* m_zoom = nullptr;
     QMenu* m_viewMenu = nullptr;
-    std::function<QStringList(QAction*)> m_historyEntries;
+    std::function<HistoryMenu(QAction*)> m_historyEntries;
     QPointer<QMenu> m_historyMenu;
     int m_historyMenuGroup = -1;
     QTimer m_timers[GroupCount];

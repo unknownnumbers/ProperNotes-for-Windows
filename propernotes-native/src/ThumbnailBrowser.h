@@ -4,10 +4,11 @@
 #include "DocumentView.h"
 #include <QDialog>
 #include <QHash>
+#include <QPointer>
 #include <QSet>
 #include <QTimer>
 
-class QListView;
+class QTableView;
 class QPushButton;
 class QSlider;
 class QLabel;
@@ -51,13 +52,16 @@ private:
     void requestNext();
     void cancelRequest();
     void trimCache();
+    void layoutGrid(bool force = false);
+    void installAppendRow();
     QSize cellSize() const;
     int captionHeight() const;
     qreal rasterScaleFor(int page) const;
-    QListView* m_list = nullptr;
+    QTableView* m_list = nullptr;
     QSlider* m_slider = nullptr;
     QLabel* m_sizeLabel = nullptr;
-    QPushButton* m_append = nullptr;
+    QPointer<QPushButton> m_append;
+    bool m_canAppend = false;
     ThumbnailPageModel* m_model = nullptr;
     QVector<PageGeometry> m_pages;
     QMap<int, PageAnnotations> m_annotations;

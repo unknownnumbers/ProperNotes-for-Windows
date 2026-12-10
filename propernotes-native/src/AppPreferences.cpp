@@ -24,7 +24,8 @@ namespace {
 constexpr qint64 MaximumSettingsBytes = 256 * 1024;
 constexpr int MaximumRoots = 32;
 constexpr int FullProfileSchemaVersion = 18;
-constexpr int SettingsSchemaVersion = 19;
+constexpr int SettingsSchemaVersion = 20;
+constexpr qsizetype MaximumNavigationLayoutBytes = 16 * 1024;
 constexpr int MaximumSeedSources = 64;
 
 using PortableVersion = std::array<int, 4>;
@@ -112,6 +113,7 @@ QJsonObject generalPreferencesJson(const AppPreferenceValues& values)
                                          {QStringLiteral("zoomMs"), values.zoomControlsHideDelayMs}};
     return {{QStringLiteral("theme"), values.theme}, {QStringLiteral("sidebarVisible"), values.sidebarVisible},
             {QStringLiteral("sidebarWidth"), values.sidebarWidth},
+            {QStringLiteral("navigationLayout"), QString::fromLatin1(values.navigationLayout.toBase64())},
             {QStringLiteral("penColor"), values.penColor.name(QColor::HexRgb)}, {QStringLiteral("penWidthPt"), values.penWidthPt},
             {QStringLiteral("backup"), backup}, {QStringLiteral("tools"), toolPreferencesJson(values.tools)},
             {QStringLiteral("editTextMarkups"), values.editTextMarkups},
@@ -206,7 +208,8 @@ bool AppPreferences::validate(const AppPreferenceValues& value, QString* error)
         if (delay < MinControlsHideDelayMs || delay > MaxControlsHideDelayMs || delay % ControlsHideDelayStepMs != 0)
             return fail(error, QStringLiteral("角落控件隐藏时间须为 0–30 秒，精确到 0.1 秒。"));
     }
-    if (value.sidebarWidth < 112 || value.sidebarWidth > 400 || !value.penColor.isValid() || value.penColor.alpha() != 255 ||
+    if (value.sidebarWidth < 112 || value.sidebarWidth > 1200 || value.navigationLayout.size() > MaximumNavigationLayoutBytes ||
+        !value.penColor.isValid() || value.penColor.alpha() != 255 ||
         !std::isfinite(value.penWidthPt) || value.penWidthPt < 0.5 || value.penWidthPt > 24)
         return fail(error, QStringLiteral("侧栏或笔样式超出当前支持范围。"));
     if (value.backupIntervalMinutes < 1 || value.backupIntervalMinutes > 1440 || value.backupRetainCount < 0 || value.backupRetainCount > 1000)
@@ -293,6 +296,7 @@ bool AppPreferences::parseValues(const QByteArray& bytes, AppPreferenceValues& v
     QStringList rootKeys{QStringLiteral("schemaVersion"), QStringLiteral("theme"), QStringLiteral("sidebarVisible"), QStringLiteral("sidebarWidth"),
                         QStringLiteral("penColor"), QStringLiteral("penWidthPt"), QStringLiteral("backup")};
     const int schemaVersion = root.value(QStringLiteral("schemaVersion")).toInt();
+    if (schemaVersion >= 20) rootKeys.append(QStringLiteral("navigationLayout"));
     if (schemaVersion >= 2) rootKeys.append(QStringLiteral("tools"));
     if (schemaVersion >= 3) { rootKeys.append(QStringLiteral("favorites")); rootKeys.append(QStringLiteral("favoritesBar")); }
     if (schemaVersion >= 8) rootKeys.append(QStringLiteral("editTextMarkups"));
@@ -308,13 +312,23 @@ bool AppPreferences::parseValues(const QByteArray& bytes, AppPreferenceValues& v
         return fail(error, QStringLiteral("设置文件含未知字段；未覆盖原文件。"));
     const QJsonObject backup = root.value(QStringLiteral("backup")).toObject();
     if (!root.value(QStringLiteral("theme")).isString() || !root.value(QStringLiteral("sidebarVisible")).isBool() ||
-        !integer(root.value(QStringLiteral("sidebarWidth")), 112, 400) || !root.value(QStringLiteral("penColor")).isString() ||
+        !integer(root.value(QStringLiteral("sidebarWidth")), 112, schemaVersion >= 20 ? 1200 : 400) ||
+        !root.value(QStringLiteral("penColor")).isString() ||
         !root.value(QStringLiteral("penWidthPt")).isDouble() || !root.value(QStringLiteral("backup")).isObject() ||
         !exactKeys(backup, {QStringLiteral("intervalMinutes"), QStringLiteral("retainCount"), QStringLiteral("directory"), QStringLiteral("knownDirectories")}) ||
         !integer(backup.value(QStringLiteral("intervalMinutes")), 1, 1440) || !integer(backup.value(QStringLiteral("retainCount")), 0, 1000) ||
         !backup.value(QStringLiteral("directory")).isString() || !backup.value(QStringLiteral("knownDirectories")).isArray())
         return fail(error, QStringLiteral("设置字段类型或范围无效；未覆盖原文件。"));
     AppPreferenceValues candidate;
+    if (schemaVersion >= 20) {
+        const auto layout = root.value(QStringLiteral("navigationLayout"));
+        const auto encoded = layout.toString().toLatin1();
+        if (!layout.isString() || encoded.size() > ((MaximumNavigationLayoutBytes + 2) / 3) * 4)
+            return fail(error, QStringLiteral("导航布局设置无效，原设置文件保留。"));
+        candidate.navigationLayout = QByteArray::fromBase64(encoded);
+        if (candidate.navigationLayout.size() > MaximumNavigationLayoutBytes || candidate.navigationLayout.toBase64() != encoded)
+            return fail(error, QStringLiteral("导航布局设置无效，原设置文件保留。"));
+    }
     if (schemaVersion >= 19) {
         const auto editLimit = root.value(QStringLiteral("editHistoryLimit"));
         const auto viewLimit = root.value(QStringLiteral("viewHistoryLimit"));

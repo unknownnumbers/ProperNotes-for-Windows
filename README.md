@@ -8,6 +8,12 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
+0.3.27 adds clickable edit and view histories, position-aware PDF bookmarks, resizable page previews and three dockable navigation panels.
+
+原生 0.3.27 支援點選歷史條目、記住視角的 PDF 目錄書籤、隨欄寬調整的縮圖，以及可浮動或組合的目錄、頁面與批注面板。
+
+原生 0.3.27 支持点击历史条目、记住视角的 PDF 目录书签、随栏宽调整的缩略图，以及可悬浮或组合的目录、页面和批注面板。
+
 0.3.26 adds right-click history menus for edit actions and view destinations in the current tab. The two history limits can be adjusted separately in Settings. 原生 0.3.26 可在目前分頁按右鍵查看編輯操作與視角跳轉位置，並可在設定中分別調整兩種歷史記錄的上限。原生 0.3.26 可在当前标签页右键查看编辑操作和视角跳转位置，并可在设置里分别调整两种历史记录的上限。
 
 0.3.25 carries over all application preferences when upgrading from a sibling portable installation. 原生 0.3.25 升級時可沿用同一父目錄下舊版的完整應用程式設定。原生 0.3.25 升级时可沿用同一父目录下旧版的完整应用设置。

@@ -17,16 +17,23 @@ the new program folder. Existing backup files stay in their original locations.
 
 ### Outline and quick page editing
 
-Use the navigation sidebar button on the left to show or hide the sidebar.
-Switch between Outline, Pages and Annotations inside it. In
-Outline, add a titled entry for the current page or click an existing local
-entry to jump. Right-click an entry to rename or remove it. Drag above or below
+Outline, Pages and Annotations each have an icon on the left. By default the
+three panels share a tab group. Drag a panel out to float it. Drop it over
+another panel to group them, or near its top or bottom edge to stack them.
+The close button hides a floating panel. Its left icon opens it again.
+
+In Outline, add a title at the place you want to revisit. Clicking the entry
+restores the page position, zoom and layout. Save the PDF to keep the bookmark
+when reopening it. Other PDF readers can use its standard XYZ destination.
+Earlier page-only bookmarks still point to their original pages.
+Right-click an entry to rename or remove it. Drag above or below
 an entry to change order, onto it to make a child, or onto empty space to move
 it to the top level.
 
 Right-click a page thumbnail to insert before or after it, change its paper
-style, or delete it. In either page view, scroll past the last thumbnail to reach
-the add-page button.
+style, or delete it. Widen the Pages panel to enlarge its thumbnails. Each
+thumbnail has a small numeric label. In the panel and the full-screen overview,
+scroll below the last thumbnail to reach the add-page button.
 Quick insert uses the default paper style from Settings → Reading and Session
 and copies the adjacent page size when supported. Outline and page edits use
 Ctrl+Z and Ctrl+Y alongside annotations. Save to write the changes into the PDF.
@@ -50,7 +57,9 @@ by ProperNotes. Save the PDF to retain page changes and annotations.
 
 Right-click Undo or Redo in the lower left to see edit operations for the
 current tab. Right-click Back or Forward in the upper left to see where each
-step would take you. Each menu lists the next step first. In
+step would take you. Each menu lists the next step first. Click row 3 in the
+Undo or Redo list to apply the three most recent steps in that direction.
+Click a view-history entry to jump straight to its saved position. In
 Settings → Reading and Session → History, choose separate per-document limits
 from 0 to 1,000. The defaults are 100 edit operations and 50 view destinations.
 Applying a lower limit discards excess entries in every open tab. Setting a
@@ -201,7 +210,7 @@ preparation time. Build provenance records the actual result. Packaging does not
 install, start or test the app on the recipient's PC. Older instructions below
 also document earlier versions and their previous toolbar placements.
 
-The left sidebar has **Pages** and **Annotations** tabs. Annotations lists this
+The **Annotations** panel lists this
 program's editable objects, with current-page or whole-document scope and a kind
 filter. Click an entry to navigate to it. Review marks are selected only when
 **Include text review marks** is on. Find that setting in the Select/Move or
@@ -347,7 +356,7 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 ### 查看歷史記錄
 
-在左下角的復原或重做按鈕上按右鍵，可查看目前分頁的編輯操作。在左上角的視角上一個或下一個按鈕上按右鍵，可查看每一步會跳到哪裡。下一步列在最前面。「設定 → 閱讀與會話 → 歷史記錄」可分別設定每份文件的編輯歷史與視角歷史上限，範圍均為 0 至 1,000，預設為 100 步與 50 個位置。套用較低的上限會捨棄所有已開啟分頁中超出的記錄，設為 0 會清空並停用該類歷史。
+在左下角的復原或重做按鈕上按右鍵，可查看目前分頁的編輯操作。下一步列在最前面。點第 3 筆會依序復原或重做最近 3 步。在左上角的視角返回或前進按鈕上按右鍵，選一筆即可直接跳至該位置。「設定 → 閱讀與會話 → 歷史記錄」可分別設定每份文件的編輯歷史與視角歷史上限，範圍均為 0 至 1,000，預設為 100 步與 50 個位置。套用較低的上限會捨棄所有已開啟分頁中超出的記錄，設為 0 會清空並停用該類歷史。
 
 ### 升級時沿用設定
 
@@ -355,9 +364,11 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 ### 目錄與快速頁面操作
 
-用左側的導航側欄圖示開啟或收起側欄，在「目錄」「頁面」「批注」間切換。目錄可為目前頁新增標題，點擊跳頁，右鍵重新命名或刪除。拖曳到項目上方或下方調序，拖至項目上成為子項，拖到空白處移至最上層。
+左側各有「目錄」「頁面」「批注」圖示，三個面板預設合成一組分頁。將面板拖出可浮動，拖到另一面板中央可合為分頁，靠近其上緣或下緣放開可上下排列。浮動面板可用右上角的關閉鈕收起，再從左側圖示開啟。
 
-頁面縮圖右鍵可在前後插頁、改紙張或刪頁，側欄和全螢幕預覽都可捲到最後一頁下方按「＋」加頁。快速插頁採用「設定 → 閱讀與會話 → 插入空白頁的預設紙張」。可用 Ctrl+Z／Ctrl+Y 復原或重做目錄、頁面與批注修改，再儲存到 PDF。
+在想記住的位置新增目錄標題，點擊項目即可恢復頁內位置、縮放與佈局。儲存 PDF 後重開仍可跳轉，其他 PDF 閱讀器可讀取標準 XYZ 目的地。舊版僅記錄頁碼的目錄項仍指向原頁面。右鍵可重新命名或刪除。拖曳到項目上方或下方調序，拖至項目上成為子項，拖到空白處移至最上層。
+
+頁面縮圖隨面板寬度調整，縮圖下方以小數字標頁碼。右鍵縮圖可在前後插頁、改紙張或刪頁。在面板或全螢幕預覽捲到最後一張縮圖下方，可按「＋」加頁。快速插頁採用「設定 → 閱讀與會話 → 插入空白頁的預設紙張」。可用 Ctrl+Z／Ctrl+Y 復原或重做目錄、頁面與批注修改，再儲存到 PDF。
 
 在收藏列右鍵點擊「選取／移動」，或點選它的「⋯」，可切換矩形與套索。沿批注畫一圈，圈內或碰到圈邊的批注會被選取。
 也可在收藏列點「＋」，選「套索圈選」直接使用或加入工具列。
@@ -416,7 +427,7 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 此修訂在源碼準備時仍待雲端編譯與打包，實際結果以構件 provenance 為準，不在使用者 PC 安裝、啟動或測試應用。下方保留舊版的功能說明及當時控件位置。
 
-左側欄的「页面／批注」可切換縮圖及本應用的批注列表。可按目前頁面或整份 PDF、批注類型篩選，點選條目即可定位。選取正文標記會遵循「包含正文标记」開關，該開關可從框選或橡皮的工具列及設定頁操作，選擇會儲存。
+「批注」面板列出本應用的批注。可按目前頁面或整份 PDF、批注類型篩選，點選條目即可定位。選取正文標記會遵循「包含正文标记」開關，該開關可從框選或橡皮的工具列及設定頁操作，選擇會儲存。
 
 從「形状」選擇直線、箭頭、矩形或橢圓，拖曳時預覽，放開後建立。按住 Shift 可將直線和箭頭約束為 45° 的倍數，將矩形和橢圓約束為正方形和正圓。線條、填充和持續或單次模式可收藏。整筆橡皮碰到邊線或可見填充即可移除整個圖形。
 
@@ -478,7 +489,7 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 
 ### 查看历史记录
 
-右键点击左下角的撤销或重做，可查看当前标签页的编辑操作。右键点击左上角的视角后退或前进，可查看每一步会跳到哪里。下一步排在最前面。「设置 → 阅读与会话 → 历史记录」可分别设置每份文档的编辑历史和视角历史上限，范围均为 0 至 1,000，默认为 100 步和 50 个位置。应用较低的上限会丢弃所有已打开标签页里超出的记录，设为 0 会清空并停用对应的历史。
+右键点击左下角的撤销或重做，可查看当前标签页的编辑操作。下一步排在最前面。点第 3 条会依次撤销或重做最近 3 步。右键点击左上角的视角返回或前进，选一条即可直接跳到那个位置。「设置 → 阅读与会话 → 历史记录」可分别设置每份文档的编辑历史和视角历史上限，范围均为 0 至 1,000，默认为 100 步和 50 个位置。应用较低的上限会丢弃所有已打开标签页里超出的记录，设为 0 会清空并停用对应的历史。
 
 ### 升级时继承设置
 
@@ -486,9 +497,11 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 
 ### 目录与快捷页面操作
 
-用左侧的导航侧栏图标打开或收起侧栏，在「目录」「页面」「批注」间切换。目录可为当前页添加标题，点击跳页，右键重命名或删除。拖到条目上方或下方可调整顺序，拖到条目上成为子项，拖到空白区域移到顶层。
+左侧各有「目录」「页面」「批注」图标，三个面板默认合成一组标签。将面板拖出可以悬浮，拖到另一面板中央可以合为标签，靠近它的上沿或下沿松开可以上下排列。悬浮面板可用右上角的关闭按钮收起，再从左侧图标打开。
 
-右键页面缩略图可在前后插页、修改纸张样式或删除。侧栏和全屏预览都能滚到最后一页下方点「＋」追加。快捷插页使用「设置 → 阅读与会话 → 插入空白页的默认纸张」，尺寸沿用相邻页，超出支持范围时使用 A4。用 Ctrl+Z／Ctrl+Y 撤销或重做目录、页面和批注修改，保存后写入 PDF。
+在想记住的位置添加目录标题，点击条目即可恢复页内位置、缩放和布局。保存 PDF 后重开仍可跳转，其他 PDF 阅读器可读取标准 XYZ 目标。旧版只记录页码的目录项仍指向原页面。右键可重命名或删除。拖到条目上方或下方可调整顺序，拖到条目上成为子项，拖到空白区域移到顶层。
+
+页面缩略图随面板宽度调整，缩略图下方用小数字标页码。右键缩略图可在前后插页、修改纸张样式或删除。在面板或全屏预览滚到最后一张缩略图下方，可点「＋」加页。快捷插页使用「设置 → 阅读与会话 → 插入空白页的默认纸张」，尺寸沿用相邻页，超出支持范围时使用 A4。用 Ctrl+Z／Ctrl+Y 撤销或重做目录、页面和批注修改，保存后写入 PDF。
 
 右键收藏栏上的选择工具，或点它的「···」，可切换矩形框选和套索圈选，也可以从「编辑 → 批注选择方式」切换。沿想选的批注画一圈，圈内或碰到圈边的批注会被选中。按住 Shift 可追加到已有选区。
 也可在收藏栏点「＋」，选「套索圈选」直接使用或加入工具栏。
@@ -547,7 +560,7 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 
 此修订在源码准备时仍待云端编译和打包，实际结果以构件 provenance 为准，不在用户 PC 安装、启动或测试应用。下方保留旧版的功能说明和当时控件位置。
 
-左侧栏的「页面／批注」可切换缩略图和本应用的批注列表。可按当前页或整份 PDF、批注类型筛选，点击条目即可定位。选中正文标记会遵循「包含正文标记」开关，该开关可从框选或橡皮的工具栏及设置页操作，选择会保存。
+「批注」面板列出本应用的批注。可按当前页或整份 PDF、批注类型筛选，点击条目即可定位。选中正文标记会遵循「包含正文标记」开关，该开关可从框选或橡皮的工具栏及设置页操作，选择会保存。
 
 从「形状」选择直线、箭头、矩形或椭圆，拖动时预览，松开后创建。按住 Shift 可将直线和箭头约束为 45° 的倍数，将矩形和椭圆约束为正方形和正圆。线条、填充和持续或单次模式可收藏。整笔橡皮碰到边线或可见填充即可删除整个形状。
 

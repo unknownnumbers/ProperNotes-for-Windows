@@ -21,6 +21,7 @@ public:
     void setDocument(const QMap<int, PageAnnotations>& annotations, int currentPage);
     void updatePageAnnotations(int page, const PageAnnotations& annotations);
     void setCurrentPage(int page);
+    void setPanelPresented(bool presented);
     void clearDocument();
 
 signals:
@@ -62,6 +63,7 @@ private:
     QUuid m_selectedId;
     bool m_hasDocument = false;
     bool m_dirty = false;
+    bool m_presented = false;
 };
 
 } // namespace propernotes

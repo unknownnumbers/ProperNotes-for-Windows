@@ -2,11 +2,12 @@
 #include "ThumbnailBrowser.h"
 #include "ToolIcon.h"
 
-#include <QAbstractListModel>
+#include <QAbstractTableModel>
 #include <QHideEvent>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QListView>
+#include <QTableView>
+#include <QHeaderView>
 #include <QPainter>
 #include <QPushButton>
 #include <QResizeEvent>
@@ -29,83 +30,50 @@ constexpr int MaximumThumbnails = 1024;
 constexpr int AppendTopGap = 32;
 constexpr int AppendBottomGap = 20;
 
-class ThumbnailListView final : public QListView {
-public:
-    using QListView::QListView;
-
-    void setAppendButton(QPushButton* button)
-    {
-        m_append = button;
-        m_append->installEventFilter(this);
-        updateGeometries();
-    }
-
-protected:
-    void updateGeometries() override
-    {
-        auto* scroll = verticalScrollBar();
-        const int previous = scroll->value();
-        const bool keepEnd = scroll->maximum() > 0 && previous == scroll->maximum();
-        QListView::updateGeometries();
-        if (!m_append) return;
-        const bool hasLayout = model() && model()->rowCount() > 0 && contentsSize().height() > 0;
-        m_append->setVisible(hasLayout);
-        if (!hasLayout) return;
-
-        // Reserve the button below the complete grid in scroll coordinates.
-        // The item model and preview work still cover only actual PDF pages.
-        m_append->resize(m_append->sizeHint().expandedTo(m_append->minimumSize()));
-        const qint64 overflow = appendTop() + m_append->height() + AppendBottomGap - viewport()->height();
-        const int maximum = int(std::clamp<qint64>(overflow, 0, std::numeric_limits<int>::max()));
-        scroll->setMaximum(maximum);
-        scroll->setValue(keepEnd ? maximum : previous);
-        positionAppendButton();
-    }
-
-    void scrollContentsBy(int dx, int dy) override
-    {
-        QListView::scrollContentsBy(dx, dy);
-        positionAppendButton();
-    }
-
-    bool eventFilter(QObject* watched, QEvent* event) override
-    {
-        if (watched == m_append && event->type() == QEvent::FocusIn &&
-            !viewport()->rect().contains(m_append->geometry()))
-            verticalScrollBar()->setValue(verticalScrollBar()->maximum());
-        return QListView::eventFilter(watched, event);
-    }
-
-private:
-    qint64 appendTop() const { return qint64(contentsSize().height()) + AppendTopGap; }
-
-    void positionAppendButton()
-    {
-        if (!m_append || m_append->isHidden()) return;
-        const int x = std::max(0, (viewport()->width() - m_append->width()) / 2);
-        const int y = int(std::clamp<qint64>(appendTop() - verticalOffset(),
-            -m_append->height(), viewport()->height()));
-        m_append->move(x, y);
-    }
-
-    QPushButton* m_append = nullptr;
-};
+QFont thumbnailCaptionFont(QFont font)
+{
+    if (font.pointSizeF() > 0) font.setPointSizeF(std::max(7.0, font.pointSizeF() * 0.85));
+    else if (font.pixelSize() > 0) font.setPixelSize(std::max(9, qRound(font.pixelSize() * 0.85)));
+    return font;
+}
 }
 
-class ThumbnailPageModel final : public QAbstractListModel {
+class ThumbnailPageModel final : public QAbstractTableModel {
 public:
-    explicit ThumbnailPageModel(ThumbnailBrowser* browser) : QAbstractListModel(browser), m_browser(browser) {}
+    explicit ThumbnailPageModel(ThumbnailBrowser* browser) : QAbstractTableModel(browser), m_browser(browser) {}
+
     int rowCount(const QModelIndex& parent = {}) const override
-    { return parent.isValid() ? 0 : int(m_browser->m_pages.size()); }
-    QVariant data(const QModelIndex& index, int role) const override
     {
-        if (!index.isValid() || index.row() >= rowCount())
-            return {};
-        if (role == Qt::DisplayRole || role == Qt::AccessibleTextRole)
-            return QStringLiteral("Page %1").arg(index.row() + 1);
-        if (role == Qt::SizeHintRole)
-            return m_browser->cellSize();
+        const int pages = int(m_browser->m_pages.size());
+        return parent.isValid() || !pages ? 0 : (pages + m_columns - 1) / m_columns + 1;
+    }
+    int columnCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : m_columns; }
+    int pageFor(const QModelIndex& idx) const
+    {
+        if (!idx.isValid()) return -1;
+        const int page = idx.row() * m_columns + idx.column();
+        return page < m_browser->m_pages.size() ? page : -1;
+    }
+    QModelIndex pageIndex(int page) const { return index(page / m_columns, page % m_columns); }
+    Qt::ItemFlags flags(const QModelIndex& idx) const override
+    {
+        if (pageFor(idx) >= 0) return Qt::ItemIsEnabled | Qt::ItemIsSelectable;
+        if (idx.isValid() && idx.row() == rowCount() - 1 && idx.column() == 0) return Qt::ItemIsEnabled;
+        return Qt::NoItemFlags;
+    }
+    QVariant data(const QModelIndex& idx, int role) const override
+    {
+        const int page = pageFor(idx);
+        if (page < 0) return {};
+        if (role == Qt::DisplayRole) return QString::number(page + 1);
+        if (role == Qt::AccessibleTextRole) return QStringLiteral("第 %1 页").arg(page + 1);
         return {};
+    }
+    void setColumns(int columns)
+    {
+        beginResetModel();
+        m_columns = columns;
+        endResetModel();
     }
     void replacePages(const QVector<PageGeometry>& pages, const QMap<int, PageAnnotations>& annotations)
     {
@@ -116,11 +84,11 @@ public:
     }
     void imageChanged(int page)
     {
-        if (page >= 0 && page < rowCount())
-            Q_EMIT dataChanged(index(page, 0), index(page, 0));
+        if (page >= 0 && page < m_browser->m_pages.size()) Q_EMIT dataChanged(pageIndex(page), pageIndex(page));
     }
 private:
     ThumbnailBrowser* m_browser;
+    int m_columns = 1;
 };
 
 class ThumbnailDelegate final : public QStyledItemDelegate {
@@ -130,7 +98,7 @@ public:
     { return m_browser->cellSize(); }
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
     {
-        const int page = index.row();
+        const int page = m_browser->m_model->pageFor(index);
         if (page < 0 || page >= m_browser->m_pages.size())
             return;
         painter->save();
@@ -144,7 +112,7 @@ public:
         const int caption = m_browser->captionHeight();
         const QRectF available = cell.adjusted(8, 8, -8, -(caption + 8));
         const QSizeF points = m_browser->m_pages[page].displaySize;
-        const qreal ratio = std::min(available.width() / std::max(qreal(1), points.width()),
+        const qreal ratio = std::min(std::min(available.width(), qreal(m_browser->m_thumbnailWidth)) / std::max(qreal(1), points.width()),
                                     available.height() / std::max(qreal(1), points.height()));
         const QSizeF paperSize = points * ratio;
         const QRectF paper(QPointF(available.center().x() - paperSize.width() / 2,
@@ -178,6 +146,7 @@ public:
             painter->drawText(paper, Qt::AlignCenter,
                 m_browser->m_failed.contains(page) ? QStringLiteral("Unavailable") : QStringLiteral("..."));
         }
+        painter->setFont(thumbnailCaptionFont(option.font));
         painter->setPen(option.palette.text().color());
         painter->drawText(QRectF(cell.left(), cell.bottom() - caption - 4, cell.width(), caption), Qt::AlignCenter,
                           QStringLiteral("%1").arg(page + 1));
@@ -209,63 +178,97 @@ ThumbnailBrowser::ThumbnailBrowser(QWidget* parent) : QDialog(parent)
     auto* close = new QPushButton(QStringLiteral("Return (Esc)"), this);
     controls->addWidget(close);
     layout->addLayout(controls);
-    auto* list = new ThumbnailListView(this);
-    m_list = list;
-    m_list->setViewMode(QListView::IconMode);
-    m_list->setMovement(QListView::Static);
-    m_list->setResizeMode(QListView::Adjust);
-    m_list->setFlow(QListView::LeftToRight);
-    m_list->setWrapping(true);
-    m_list->setSpacing(0);
-    m_list->setUniformItemSizes(true);
+    m_list = new QTableView(this);
+    m_list->setShowGrid(false);
+    m_list->setTabKeyNavigation(false);
+    m_list->horizontalHeader()->hide();
+    m_list->verticalHeader()->hide();
+    m_list->horizontalHeader()->setMinimumSectionSize(1);
+    m_list->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    m_list->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
+    m_list->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_list->setGridSize(cellSize());
+    m_list->verticalHeader()->setDefaultSectionSize(cellSize().height());
     m_model = new ThumbnailPageModel(this);
     m_list->setModel(m_model);
     m_list->setItemDelegate(new ThumbnailDelegate(this));
     m_list->viewport()->installEventFilter(this);
     QScroller::grabGesture(m_list->viewport(), QScroller::TouchGesture);
     layout->addWidget(m_list, 1);
-    m_append = new QPushButton(uiIcon(QStringLiteral("plus"), palette()), QStringLiteral("添加空白页"), m_list->viewport());
-    m_append->setIconSize(QSize(20, 20));
-    m_append->setAutoDefault(false);
-    m_append->setMinimumHeight(44);
-    m_append->setToolTip(QStringLiteral("在文档末尾插入空白页"));
-    m_append->setEnabled(false);
-    list->setAppendButton(m_append);
-    QWidget::setTabOrder(m_list, m_append);
     m_refreshTimer.setSingleShot(true);
     m_refreshTimer.setInterval(25);
     connect(&m_refreshTimer, &QTimer::timeout, this, &ThumbnailBrowser::refreshVisible);
     connect(m_slider, &QSlider::valueChanged, this, &ThumbnailBrowser::setThumbnailWidth);
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
+    connect(m_list->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { m_refreshTimer.start(); });
+    const auto activate = [this](const QModelIndex& index) {
+        const int page = m_model->pageFor(index);
+        if (isVisible() && page >= 0) {
+            Q_EMIT pageActivated(page);
+            accept();
+        }
+    };
+    connect(m_list, &QTableView::clicked, this, activate);
+    connect(m_list, &QTableView::activated, this, activate);
+}
+
+void ThumbnailBrowser::installAppendRow()
+{
+    const int row = m_model->rowCount() - 1;
+    if (row < 0) return;
+    if (m_model->columnCount() > 1) m_list->setSpan(row, 0, 1, m_model->columnCount());
+    auto* footer = new QWidget;
+    auto* layout = new QHBoxLayout(footer);
+    layout->setContentsMargins(4, AppendTopGap, 4, AppendBottomGap);
+    m_append = new QPushButton(uiIcon(QStringLiteral("plus"), palette()), QStringLiteral("添加空白页"), footer);
+    m_append->setIconSize(QSize(20, 20));
+    m_append->setMinimumHeight(44);
+    m_append->setAutoDefault(false);
+    m_append->setToolTip(QStringLiteral("在文档末尾插入空白页"));
+    m_append->setEnabled(m_canAppend);
+    layout->addWidget(m_append, 0, Qt::AlignCenter);
+    m_list->setIndexWidget(m_model->index(row, 0), footer);
+    m_list->setRowHeight(row, footer->sizeHint().height());
+    m_append->installEventFilter(this);
+    QWidget::setTabOrder(m_list, m_append);
     connect(m_append, &QPushButton::clicked, this, [this] {
         Q_EMIT appendPageRequested();
         accept();
     });
-    connect(m_list->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { m_refreshTimer.start(); });
-    connect(m_list, &QListView::clicked, this, [this](const QModelIndex& index) {
-        if (index.isValid()) {
-            Q_EMIT pageActivated(index.row());
-            accept();
-        }
-    });
-    connect(m_list, &QListView::activated, this, [this](const QModelIndex& index) {
-        if (isVisible() && index.isValid()) {
-            Q_EMIT pageActivated(index.row());
-            accept();
-        }
-    });
+}
+
+void ThumbnailBrowser::layoutGrid(bool force)
+{
+    const int columns = std::max(1, m_list->viewport()->width() / cellSize().width());
+    if (!force && columns == m_model->columnCount() &&
+        m_list->verticalHeader()->defaultSectionSize() == cellSize().height()) return;
+    const int selected = m_model->pageFor(m_list->currentIndex());
+    auto* scroll = m_list->verticalScrollBar();
+    const bool atEnd = scroll->maximum() && scroll->value() == scroll->maximum();
+    const int top = std::max(0, m_list->rowAt(0)) * m_model->columnCount();
+    m_list->clearSpans();
+    const int previousFooter = m_model->rowCount() - 1;
+    if (previousFooter >= 0)
+        m_list->setRowHeight(previousFooter, m_list->verticalHeader()->defaultSectionSize());
+    if (columns != m_model->columnCount()) m_model->setColumns(columns);
+    m_list->verticalHeader()->setDefaultSectionSize(cellSize().height());
+    if (!m_pages.isEmpty()) {
+        installAppendRow();
+        if (selected >= 0) m_list->setCurrentIndex(m_model->pageIndex(selected));
+        m_list->doItemsLayout();
+        if (atEnd) scroll->setValue(scroll->maximum());
+        else if (top < m_pages.size()) m_list->scrollTo(m_model->pageIndex(top), QAbstractItemView::PositionAtTop);
+    }
 }
 
 QSize ThumbnailBrowser::cellSize() const
 { return {m_thumbnailWidth + 32, int(std::ceil(m_thumbnailWidth * 1.42)) + 36 + captionHeight()}; }
 
 int ThumbnailBrowser::captionHeight() const
-{ return std::max(26, fontMetrics().height() + 8); }
+{ return QFontMetrics(thumbnailCaptionFont(font())).height() + 8; }
 
 void ThumbnailBrowser::setDocument(const QVector<PageGeometry>& pages, const QMap<int, PageAnnotations>& annotations,
                                    int currentPage, bool canAppend)
@@ -274,19 +277,23 @@ void ThumbnailBrowser::setDocument(const QVector<PageGeometry>& pages, const QMa
     m_cache.clear();
     m_failed.clear();
     m_wanted.clear();
+    m_canAppend = canAppend;
+    if (const int oldFooter = m_model->rowCount() - 1; oldFooter >= 0)
+        m_list->setRowHeight(oldFooter, m_list->verticalHeader()->defaultSectionSize());
     m_model->replacePages(pages, annotations);
-    m_append->setEnabled(canAppend && !pages.isEmpty());
+    layoutGrid(true);
     if (currentPage >= 0 && currentPage < pages.size())
-        m_list->setCurrentIndex(m_model->index(currentPage, 0));
+        m_list->setCurrentIndex(m_model->pageIndex(currentPage));
     m_refreshTimer.start(0);
 }
 
 void ThumbnailBrowser::openAtPage(int page)
 {
     if (page >= 0 && page < m_pages.size())
-        m_list->setCurrentIndex(m_model->index(page, 0));
+        m_list->setCurrentIndex(m_model->pageIndex(page));
     showFullScreen();
     QTimer::singleShot(0, this, [this] {
+        layoutGrid();
         m_list->scrollTo(m_list->currentIndex(), QAbstractItemView::PositionAtCenter);
         refreshVisible();
         m_list->setFocus();
@@ -298,19 +305,12 @@ void ThumbnailBrowser::setThumbnailWidth(int width)
     width = std::clamp(width, 80, 280);
     if (width == m_thumbnailWidth)
         return;
-    const QModelIndex anchor = m_list->currentIndex();
-    auto* scroll = m_list->verticalScrollBar();
-    const bool atEnd = scroll->maximum() > 0 && scroll->value() == scroll->maximum();
     m_thumbnailWidth = width;
     m_slider->setValue(width);
     m_sizeLabel->setText(QStringLiteral("%1 px").arg(width));
     cancelRequest();
     m_failed.clear();
-    m_list->setGridSize(cellSize());
-    m_list->doItemsLayout();
-    if (atEnd) scroll->setValue(scroll->maximum());
-    else if (anchor.isValid())
-        m_list->scrollTo(anchor, QAbstractItemView::EnsureVisible);
+    layoutGrid(true);
     m_refreshTimer.start(0);
     Q_EMIT thumbnailWidthChanged(width);
 }
@@ -330,22 +330,10 @@ void ThumbnailBrowser::refreshVisible()
     if (!isVisible() || m_pages.isEmpty())
         return;
     const QSize grid = cellSize();
-    const int count = m_model->rowCount();
-    const QRect firstCell = m_list->visualRect(m_model->index(0, 0));
-    if (!firstCell.isValid()) return;
-    // Find the first item on the next row from the layout. The view reserves
-    // space for its scrollbar and may wrap at an exact cell-width boundary.
-    int low = 1;
-    int high = count;
-    while (low < high) {
-        const int middle = low + (high - low) / 2;
-        if (m_list->visualRect(m_model->index(middle, 0)).top() == firstCell.top())
-            low = middle + 1;
-        else
-            high = middle;
-    }
-    const int columns = low;
-    const int offset = std::max(0, -firstCell.top());
+    layoutGrid();
+    const int count = int(m_pages.size());
+    const int columns = m_model->columnCount();
+    const int offset = m_list->verticalScrollBar()->value();
     const int firstRow = std::max(0, offset / grid.height() - 1);
     const int rowCount = m_list->viewport()->height() / grid.height() + 4;
     const int first = std::min(count, firstRow * columns);
@@ -462,6 +450,8 @@ void ThumbnailBrowser::trimCache()
 
 bool ThumbnailBrowser::eventFilter(QObject* watched, QEvent* event)
 {
+    if (m_append && watched == m_append && event->type() == QEvent::FocusIn)
+        m_list->scrollTo(m_model->index(m_model->rowCount() - 1, 0), QAbstractItemView::EnsureVisible);
     if (watched != m_list->viewport()) return QDialog::eventFilter(watched, event);
     if (event->type() == QEvent::Resize) {
         m_refreshTimer.start(0);
@@ -488,8 +478,8 @@ bool ThumbnailBrowser::eventFilter(QObject* watched, QEvent* event)
 void ThumbnailBrowser::changeEvent(QEvent* event)
 {
     QDialog::changeEvent(event);
-    if (m_list && (event->type() == QEvent::FontChange || event->type() == QEvent::ApplicationFontChange)) {
-        m_list->setGridSize(cellSize());
+    if (m_model && (event->type() == QEvent::FontChange || event->type() == QEvent::ApplicationFontChange)) {
+        layoutGrid(true);
         m_refreshTimer.start(0);
     }
     if (m_append && (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange))

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "MainWindow.h"
+#include "NavigationPanels.h"
 #include "AnnotationListPane.h"
 #include "OutlinePane.h"
 #include "ToolIcon.h"
 #include <QAction>
 #include <QActionGroup>
+#include <QApplication>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -19,12 +21,10 @@
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSpinBox>
-#include <QSplitter>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
-#include <QTabWidget>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -36,28 +36,10 @@ void MainWindow::populateSidebarPages()
     m_appendPage.clear();
     m_pages->clear();
     for (int page = 0; page < m_pageCount; ++page)
-        m_pages->addItem(new QListWidgetItem(m_sidebarPlaceholder, QStringLiteral("第 %1 页").arg(page + 1)));
+        m_pages->addPage(page + 1, m_geometry.at(page).displaySize);
     if (m_pageCount < 1) return;
-
-    // Keep the action in the same scroll area as the pages. This trailing
-    // row can receive button input without becoming a selected PDF page.
-    auto* item = new QListWidgetItem(m_pages);
-    item->setFlags(Qt::NoItemFlags);
-    auto* row = new QWidget(m_pages->viewport());
-    auto* layout = new QHBoxLayout(row);
-    layout->setContentsMargins(0, 12, 0, 10);
-    auto* append = new QToolButton(row);
-    append->setText(QStringLiteral("空白页"));
-    append->setToolTip(QStringLiteral("在文档末尾插入空白页"));
-    append->setAccessibleName(append->toolTip());
-    append->setIconSize(QSize(20, 20));
-    append->setIcon(uiIcon(QStringLiteral("plus"), palette()));
-    append->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    append->setMinimumHeight(44);
+    auto* append = m_pages->addAppendRow(uiIcon(QStringLiteral("plus"), palette()));
     append->setEnabled(canEditStructure());
-    layout->addWidget(append, 0, Qt::AlignHCenter);
-    item->setSizeHint(QSize(1, row->sizeHint().height()));
-    m_pages->setItemWidget(item, row);
     connect(append, &QToolButton::clicked, this, [this] { insertPaperPage(m_pageCount, m_pageCount - 1); });
     m_appendPage = append;
 }
@@ -130,8 +112,6 @@ void MainWindow::buildUi() {
     m_saveAction=files->addAction(QStringLiteral("保存")); m_saveAction->setShortcut(QKeySequence::Save);
     m_saveAsAction=files->addAction(QStringLiteral("另存为")); m_saveAsAction->setShortcut(QKeySequence::SaveAs);
     m_fileLabel=new QLabel; m_fileLabel->setTextFormat(Qt::PlainText); files->addWidget(m_fileLabel);
-    m_sidebarAction=files->addAction(QStringLiteral("导航侧栏")); m_sidebarAction->setCheckable(true);
-    m_sidebarAction->setToolTip(QStringLiteral("打开或收起导航侧栏（目录、页面、批注）"));
     m_overviewAction=files->addAction(QStringLiteral("展开页面"));
     m_settingsAction=files->addAction(QStringLiteral("设置")); m_backupsAction=files->addAction(QStringLiteral("本地备份"));
     connect(m_openAction,&QAction::triggered,this,&MainWindow::chooseOpenFile);
@@ -140,7 +120,6 @@ void MainWindow::buildUi() {
     connect(m_settingsAction,&QAction::triggered,this,[this]{openSettings();});
     connect(m_backupsAction,&QAction::triggered,this,[this]{openSettings(true);});
     connect(m_overviewAction,&QAction::triggered,this,&MainWindow::openPageOverview);
-    connect(m_sidebarAction,&QAction::triggered,this,[this](bool on){auto p=m_preferences;p.sidebarVisible=on;persistPreferences(p);});
     addToolBarBreak(); auto* tools=addToolBar(QStringLiteral("工具")); tools->setMovable(false);
     auto* toolGroup=new QActionGroup(this); toolGroup->setExclusive(true);
     auto addTool=[&](const QString& name,InkCanvas::Tool tool){auto* a=tools->addAction(name);a->setCheckable(true);toolGroup->addAction(a);connect(a,&QAction::triggered,this,[this,tool]{chooseTool(tool);});return a;};
@@ -333,45 +312,56 @@ void MainWindow::buildUi() {
     auto* central=new QWidget;auto* box=new QVBoxLayout(central);box->setContentsMargins(0,0,0,0);box->setSpacing(0);
     m_preferencesBanner=new QLabel;m_documentBanner=new QLabel;
     for(auto* banner:{m_preferencesBanner,m_documentBanner}){banner->setTextFormat(Qt::PlainText);banner->setWordWrap(true);banner->setStyleSheet(QStringLiteral("padding:8px;background:#fff5d8;color:#795700;"));banner->hide();box->addWidget(banner);}
-    m_splitter=new QSplitter;m_splitter->setChildrenCollapsible(false);m_navigation=new QWidget;m_navigation->setMinimumWidth(112);m_navigation->setMaximumWidth(400);
-    auto* nav = new QVBoxLayout(m_navigation);
-    nav->setContentsMargins(0, 0, 0, 0);
-    m_navigationTabs = new QTabWidget;
-    m_pages = new QListWidget;
-    m_pages->setIconSize(QSize(120, 170));
-    m_pages->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_pages = new SidebarPageList;
     m_pages->setContextMenuPolicy(Qt::CustomContextMenu);
     m_outlinePane = new OutlinePane;
     m_annotationList = new AnnotationListPane;
-    m_navigationTabs->addTab(m_outlinePane, QStringLiteral("目录"));
-    m_navigationTabs->addTab(m_pages, QStringLiteral("页面"));
-    m_navigationTabs->addTab(m_annotationList, QStringLiteral("批注"));
-    m_navigationTabs->setCurrentIndex(PagesTab);
+    m_navigationHost = new NavigationPanels(m_outlinePane, m_pages, m_annotationList, central);
     connect(m_outlinePane, &OutlinePane::addRequested, this, &MainWindow::addOutlineEntry);
-    connect(m_outlinePane, &OutlinePane::pageActivated, this, &MainWindow::goToPage);
+    connect(m_outlinePane, &OutlinePane::entryActivated, this, [this](const OutlineEntry& entry) {
+        if (!m_fileBusy && !m_closingAll) m_view->followOutline(entry);
+    });
     connect(m_outlinePane, &OutlinePane::outlineEdited, this, &MainWindow::editOutline);
     connect(m_pages, &QListWidget::customContextMenuRequested, this, &MainWindow::showPageActions);
-    nav->addWidget(m_navigationTabs);
-    m_splitter->addWidget(m_navigation);
-    QPixmap emptyPreview(m_pages->iconSize());
-    emptyPreview.fill(Qt::transparent);
-    m_sidebarPlaceholder = QIcon(emptyPreview);
-    m_view=new DocumentView;m_splitter->addWidget(m_view);m_splitter->setStretchFactor(1,1);m_splitter->setSizes({160,1080});box->addWidget(m_splitter,1);setCentralWidget(central);
+    m_view = new DocumentView;
+    m_navigationHost->setCentralWidget(m_view);
+    box->addWidget(m_navigationHost, 1);
+    setCentralWidget(central);
     buildTextReviewUi(read, central);
     m_pageLabel=new QLabel;statusBar()->addPermanentWidget(m_pageLabel);
     m_renderTimer=new QTimer(this);m_renderTimer->setSingleShot(true);m_renderTimer->setInterval(180);connect(m_renderTimer,&QTimer::timeout,this,&MainWindow::requestRender);
     m_sidebarTimer=new QTimer(this);m_sidebarTimer->setSingleShot(true);m_sidebarTimer->setInterval(600);
-    connect(m_splitter,&QSplitter::splitterMoved,this,[this]{if(!m_updatingUi&&!m_preferencesBusy&&!m_settingsDialog)m_sidebarTimer->start();});
-    connect(m_sidebarTimer,&QTimer::timeout,this,[this]{if(m_preferencesBusy||!m_preferencesWritable||!m_navigation->isVisible())return;auto p=m_preferences;p.sidebarWidth=std::clamp(m_splitter->sizes().value(0,p.sidebarWidth),112,400);if(p.sidebarWidth!=m_preferences.sidebarWidth)persistPreferences(p);});
+    connect(m_navigationHost, &NavigationPanels::layoutEdited, this, [this] {
+        if (m_preferencesWritable && !m_updatingUi && !m_closingAll && !m_settingsDialog && isVisible() && !isMinimized())
+            m_sidebarTimer->start();
+    });
+    connect(m_sidebarTimer, &QTimer::timeout, this, [this] {
+        if (!m_preferencesWritable || m_settingsDialog || m_closingAll || !isVisible() || isMinimized()) return;
+        if (m_preferencesBusy || m_backupBusy || m_fileBusy || QApplication::mouseButtons() != Qt::NoButton) {
+            m_sidebarTimer->start();
+            return;
+        }
+        auto values = m_preferences;
+        captureNavigationPreferences(values);
+        if (values.navigationLayout != m_preferences.navigationLayout || values.sidebarVisible != m_preferences.sidebarVisible)
+            persistPreferences(values);
+    });
     m_backupTimer=new QTimer(this);m_backupTimer->setSingleShot(true);connect(m_backupTimer,&QTimer::timeout,this,[this]{createBackup(false);});
     m_sidebarPreviewTimer=new QTimer(this);m_sidebarPreviewTimer->setSingleShot(true);m_sidebarPreviewTimer->setInterval(80);connect(m_sidebarPreviewTimer,&QTimer::timeout,this,&MainWindow::refreshSidebarPreview);
+    connect(m_pages, &SidebarPageList::previewSizeChanged, this, [this] {
+        cancelSidebarPreviewRequest();
+        m_sidebarReady.clear();
+        if (pagesPanelVisible()) m_sidebarPreviewTimer->start();
+    });
     const auto scheduleVisiblePreviews = [this] {
-        if (m_navigation->isVisible()) m_sidebarPreviewTimer->start();
+        if (pagesPanelVisible()) m_sidebarPreviewTimer->start();
     };
     connect(m_pages->verticalScrollBar(), &QScrollBar::valueChanged, this, scheduleVisiblePreviews);
     connect(m_pages->verticalScrollBar(), &QScrollBar::rangeChanged, this, scheduleVisiblePreviews);
-    connect(m_navigationTabs, &QTabWidget::currentChanged, this, [this] {
-        if (m_pages->isVisible()) m_sidebarPreviewTimer->start();
+    connect(m_navigationHost, &NavigationPanels::panelPresentationChanged, this, [this](NavigationPanels::Panel panel, bool visible) {
+        if (panel == NavigationPanels::Annotations) m_annotationList->setPanelPresented(visible);
+        if (panel != NavigationPanels::Pages) return;
+        if (visible) m_sidebarPreviewTimer->start();
         else {
             m_sidebarPreviewTimer->stop();
             cancelSidebarPreviewRequest();

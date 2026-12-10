@@ -22,7 +22,6 @@ namespace propernotes {
 namespace {
 
 constexpr int IdRole = Qt::UserRole;
-constexpr int PageRole = Qt::UserRole + 1;
 
 quint64 itemId(const QTreeWidgetItem* item)
 {
@@ -53,9 +52,10 @@ void buildItems(QTreeWidgetItem* parent, const OutlineTree& entries, const QHash
         const QString displayTitle = entry.title.isEmpty() ? QStringLiteral("未命名目录项") : entry.title;
         item->setText(0, displayTitle);
         item->setData(0, IdRole, entry.id);
-        item->setData(0, PageRole, entry.page);
-        const QString destination = entry.page >= 0 ? QStringLiteral("第 %1 页").arg(entry.page + 1) :
+        QString destination = entry.page >= 0 ? QStringLiteral("第 %1 页").arg(entry.page + 1) :
             QStringLiteral("此条目没有本 PDF 的页面跳转。");
+        if (entry.destination && entry.destination->viewport)
+            destination += QStringLiteral(" · 已记录视角");
         item->setToolTip(0, QStringLiteral("<p>%1<br>%2</p>").arg(displayTitle.toHtmlEscaped(), destination));
         item->setSizeHint(0, QSize(0, 32));
         buildItems(item, entry.children, expanded, selectedId, selected);
@@ -106,8 +106,7 @@ protected:
     void keyPressEvent(QKeyEvent* event) override
     {
         if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && currentItem()) {
-            const int page = currentItem()->data(0, PageRole).toInt();
-            if (page >= 0) Q_EMIT m_pane->pageActivated(page);
+            m_pane->activateEntry(itemId(currentItem()));
             event->accept();
             return;
         }
@@ -125,7 +124,7 @@ OutlinePane::OutlinePane(QWidget* parent) : QWidget(parent)
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(4, 4, 4, 4);
     m_add = new QPushButton(QStringLiteral("添加目录项"), this);
-    m_add->setToolTip(QStringLiteral("为当前页面创建跳转标题"));
+    m_add->setToolTip(QStringLiteral("记录当前页面、页内位置、缩放和布局"));
     layout->addWidget(m_add);
 
     m_tree = new TreeWidget(this);
@@ -153,11 +152,18 @@ OutlinePane::OutlinePane(QWidget* parent) : QWidget(parent)
 
     connect(m_add, &QPushButton::clicked, this, &OutlinePane::addRequested);
     connect(m_tree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) {
-        const int page = item->data(0, PageRole).toInt();
-        if (page >= 0) Q_EMIT pageActivated(page);
+        activateEntry(itemId(item));
     });
     connect(m_tree, &QWidget::customContextMenuRequested, this, &OutlinePane::openItemMenu);
     clearOutline();
+}
+
+void OutlinePane::activateEntry(quint64 id)
+{
+    const auto location = locate(m_outline, id);
+    if (!location.siblings) return;
+    const auto& entry = location.siblings->at(location.index);
+    if (entry.page >= 0) Q_EMIT entryActivated(entry);
 }
 
 void OutlinePane::setOutline(const OutlineTree& outline, bool writable)

@@ -8,6 +8,14 @@ Developed through human and AI collaboration. Some AI-assisted material has not 
 
 ## English (en)
 
+0.3.27 makes history entries clickable. Select an edit to undo or redo through
+that entry, or select a view to jump to its saved position. New outline bookmarks
+restore the recorded page position, zoom and layout when the PDF is reopened.
+Outline, Pages and Annotations have separate icons and can float, tab together
+or stack vertically. Pages scales thumbnails to its width, uses compact numeric
+labels and keeps the add-page button below the final thumbnail. Interactive
+and Surface acceptance remain pending.
+
 In 0.3.26, right-click Undo or Redo to see the current tab's edit history.
 Right-click Back or Forward to see view destinations. The next step appears
 first in each list. The default limits per document are 100 edit operations
@@ -262,6 +270,8 @@ Original code is GPL-3.0-only; original explanatory documentation is CC BY-SA 4.
 
 ## Traditional Chinese (zh-TC)
 
+0.3.27 可點選歷史條目，一次復原或重做到該步，或直接跳到所選視角。新增的目錄書籤會保存頁內位置、縮放與佈局。目錄、頁面、批注各有圖示，可以浮動、合成分頁或上下排列。頁面縮圖隨欄寬調整，使用小數字頁碼，加頁鈕位於最後一張縮圖下方。實際互動及 Surface 操作待驗收。
+
 0.3.26 可在目前分頁按右鍵查看復原或重做的操作，也可在視角上一個或下一個按鈕上按右鍵查看跳轉位置。下一步列在最前面。「設定 → 閱讀與會話」可分別調整每份文件的上限，預設為 100 步編輯操作與 50 個視角位置。
 
 0.3.25 在新版便攜目錄首次開啟時，沿用同一父目錄下舊版的應用程式設定，包括預設紙張、隱藏時間、筆壓、外觀、閱讀、工具收藏和備份偏好。啟動時恢復標籤的開關也會沿用。
@@ -356,6 +366,8 @@ Unicode 原文仍可編輯; 不打包字型, 缺字型時編輯覆蓋層可能�
 完整便攜包以 `Start-ProperNotes.cmd` 啟動, 不需要 WebView2、Node.js 或本機 Qt SDK. 依賴下載及構建只在 GitHub 託管流程執行, 普通啟動不構建或安裝. 實際編譯及驗收範圍見包內紀錄; 構建流程不啟動應用或測試. 原創程式 GPL-3.0-only, 原創說明 CC BY-SA 4.0, 第三方保留原條款.
 
 ## Simplified Chinese (zh-SC)
+
+0.3.27 可以点击历史条目，一次撤销或重做到该步，或直接跳到选定的视角。新加的目录书签会保存页内位置、缩放和布局。目录、页面、批注各有图标，可以悬浮、合成标签或上下排列。页面缩略图随栏宽调整，使用小数字页码，加页按钮位于最后一张缩略图下方。实际交互和 Surface 操作待验收。
 
 0.3.26 可在当前标签页右键查看撤销或重做的操作，也可右键点击视角后退或前进按钮查看跳转位置。下一步排在最前面。「设置 → 阅读与会话」可分别调整每份文档的上限，默认为 100 步编辑操作和 50 个视角位置。
 

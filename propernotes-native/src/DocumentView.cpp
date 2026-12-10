@@ -384,6 +384,65 @@ DocumentView::ViewState DocumentView::captureAt(const QPointF& viewportPoint) co
 DocumentView::ViewState DocumentView::captureViewState() const
 { return captureAt(QPointF(viewport()->width() / 2.0, viewport()->height() / 2.0)); }
 
+std::optional<OutlineDestination> DocumentView::captureOutlineDestination(int page) const
+{
+    if (page < 0 || page >= m_pagePositions.size() || viewport()->size().isEmpty()) return {};
+    const auto& geometry = m_pages.at(page);
+    bool invertible = false;
+    const QTransform inverse = geometry.pdfToDisplay.inverted(&invertible);
+    const auto viewOrigin = offset();
+    const QPointF paperOrigin = m_pagePositions.at(page).topLeft() + QPointF(InkCanvas::PageMargin, InkCanvas::PageMargin);
+    const QRectF visible = QRectF(paperOrigin, geometry.displaySize * m_zoom)
+        .intersected(QRectF(viewOrigin, QSizeF(viewport()->size())));
+    if (visible.isEmpty() || !invertible) return {};
+    const QPointF point = inverse.map((visible.topLeft() - paperOrigin) / m_zoom);
+    const QPointF local = visible.topLeft() - viewOrigin;
+    const QPointF fraction(local.x() / viewport()->width(), local.y() / viewport()->height());
+    // The standard destination's top-left is expressed in default PDF space.
+    // The viewport fraction preserves the original gutters in a facing layout.
+    return OutlineDestination{point.x(), point.y(), std::max(m_zoom, qreal(0.00001)),
+                              OutlineViewport{fraction, m_zoom, int(m_layout), int(m_zoomMode)}};
+}
+
+void DocumentView::followOutline(const OutlineEntry& entry)
+{
+    if (entry.page < 0 || entry.page >= m_pages.size()) return;
+    if (!entry.destination) {
+        goToPage(entry.page);
+        return;
+    }
+    const auto& target = *entry.destination;
+    ViewState state;
+    state.valid = true;
+    state.page = entry.page;
+    state.layout = m_layout;
+    state.zoomMode = m_zoomMode;
+    state.zoom = m_zoom;
+    state.viewportAnchor = {};
+    const auto& geometry = m_pages.at(entry.page);
+    const QRectF crop = geometry.pdfRect.normalized();
+    QPointF point = geometry.pdfToDisplay.inverted().map(QPointF());
+    if (target.viewport) {
+        state.viewportAnchor = target.viewport->anchor;
+        state.layout = static_cast<LayoutMode>(target.viewport->layout);
+        state.zoomMode = static_cast<ZoomMode>(target.viewport->zoomMode);
+        state.zoom = target.viewport->zoom;
+    } else {
+        // PDF XYZ nulls retain the current coordinate or magnification.
+        if (!target.left || !target.top) {
+            if (const auto current = captureOutlineDestination(m_currentPage))
+                point = QPointF(*current->left, *current->top);
+        }
+        if (target.zoom && *target.zoom > 0) {
+            state.zoomMode = ZoomMode::Free;
+            state.zoom = *target.zoom;
+        }
+    }
+    state.pdfAnchor = {std::clamp(target.left.value_or(point.x()), crop.left(), crop.right()),
+                       std::clamp(target.top.value_or(point.y()), crop.top(), crop.bottom())};
+    restoreViewState(state);
+}
+
 QPointF DocumentView::visiblePageCenterPdf(int page) const
 {
     if (page < 0 || page >= m_pages.size() || page >= m_pagePositions.size()) return {};

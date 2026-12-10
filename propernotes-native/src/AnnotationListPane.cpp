@@ -59,7 +59,7 @@ AnnotationListPane::AnnotationListPane(QWidget* parent) : QWidget(parent)
     m_refreshTimer.setSingleShot(true);
     m_refreshTimer.setInterval(120);
     connect(&m_refreshTimer, &QTimer::timeout, this, [this] {
-        if (isVisible()) rebuildRows(true);
+        if (m_presented && isVisible()) rebuildRows(true);
     });
     const auto filterChanged = [this] {
         m_offset = 0;
@@ -194,13 +194,20 @@ void AnnotationListPane::clearDocument()
 void AnnotationListPane::scheduleRefresh()
 {
     m_dirty = true;
-    if (isVisible()) m_refreshTimer.start();
+    if (m_presented && isVisible()) m_refreshTimer.start();
+}
+
+void AnnotationListPane::setPanelPresented(bool presented)
+{
+    m_presented = presented;
+    if (!presented) m_refreshTimer.stop();
+    else if (m_dirty) m_refreshTimer.start();
 }
 
 void AnnotationListPane::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
-    if (m_dirty) rebuildRows(true);
+    if (m_presented && m_dirty) rebuildRows(true);
 }
 
 void AnnotationListPane::rebuildRows(bool locateSelection)

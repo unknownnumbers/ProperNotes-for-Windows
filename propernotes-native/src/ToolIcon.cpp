@@ -87,6 +87,10 @@ QString assetName(const QString& name)
 }
 QByteArray sourceSvg(const QString& asset)
 {
+    if (asset == QStringLiteral("annotation-note")) {
+        // ProperNotes margin note, drawn on the same grid as the other rail icons.
+        return QByteArrayLiteral(R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6l-5 4v-4H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M8 8h8m-8 4h5"/></svg>)svg");
+    }
     if(asset==QStringLiteral("lasso")){
         // ProperNotes glyph. Use the same view box, stroke and theme as its toolbar neighbors.
         return QByteArrayLiteral(R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

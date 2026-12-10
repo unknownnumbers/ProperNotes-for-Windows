@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "MainWindowState.h"
+#include "NavigationPanels.h"
 #include "AnnotationListPane.h"
 #include "OutlinePane.h"
 #include "DocumentSession.h"
@@ -97,7 +98,10 @@ void MainWindow::buildWorkspaceUi() {
     connect(m_workspaceTimer,&QTimer::timeout,this,[this]{saveWorkspace();});
     m_favoritesBar=new FavoritesBar(m_view->viewport());
     auto* view=menuBar()->addMenu(QStringLiteral("视图"));
-    view->addAction(m_favoritesBar->visibilityAction());view->addAction(m_sidebarAction);view->addAction(m_overviewAction);
+    view->addAction(m_favoritesBar->visibilityAction());
+    for (auto panel : {NavigationPanels::Outline, NavigationPanels::Pages, NavigationPanels::Annotations})
+        view->addAction(m_navigationHost->action(panel));
+    view->addAction(m_overviewAction);
     auto* pageMenu = menuBar()->addMenu(QStringLiteral("页面"));
     pageMenu->addAction(m_insertPaperAction);
     pageMenu->addAction(m_paperStyleAction);

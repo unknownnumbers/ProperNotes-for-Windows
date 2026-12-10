@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "MainWindow.h"
+#include "NavigationPanels.h"
 #include "AnnotationListPane.h"
 #include "OutlinePane.h"
 #include "InkCanvas.h"
@@ -36,8 +37,6 @@
 #include <QPalette>
 #include <QStyleHints>
 #include <QSpinBox>
-#include <QSplitter>
-#include <QSplitterHandle>
 #include <QStatusBar>
 #include <QThread>
 #include <QTimer>
@@ -137,6 +136,7 @@ MainWindow::MainWindow(QWidget* parent)
 
 MainWindow::~MainWindow()
 {
+    disconnect(m_navigationHost, nullptr, this, nullptr);
     if (m_review->cancelSearch) m_review->cancelSearch->store(true);
     m_renderEpoch->fetch_add(1);
     for (const auto& ticket : std::as_const(m_renderTickets)) ticket->store(true);
@@ -184,7 +184,7 @@ void MainWindow::loadPreferences(bool reopenSettings)
                 // An explicit settings load replaces local unsaved placement;
                 // ordinary tool activation keeps it until the debounce saves.
                 window->m_favoritesBar->setBarPreferences(result.values.favoritesBar, true);
-                window->applyPreferences(result.values);
+                window->applyPreferences(result.values, true);
             }
             window->updateUi();
             window->scheduleBackup();
@@ -198,7 +198,18 @@ void MainWindow::loadPreferences(bool reopenSettings)
     }, Qt::QueuedConnection);
 }
 
-void MainWindow::applyPreferences(const AppPreferenceValues& values)
+bool MainWindow::pagesPanelVisible() const
+{
+    return m_navigationHost && m_navigationHost->presented(NavigationPanels::Pages) && m_pages->isVisible();
+}
+
+void MainWindow::captureNavigationPreferences(AppPreferenceValues& values, bool keepVisibility) const
+{
+    values.navigationLayout = m_navigationHost->layoutState();
+    if (!keepVisibility) values.sidebarVisible = m_navigationHost->anyOpen();
+}
+
+void MainWindow::applyPreferences(const AppPreferenceValues& values, bool restoreNavigation)
 {
     AppPreferenceValues effective = values;
     if (m_liveFavorite && m_liveFavorite->active)
@@ -214,16 +225,7 @@ void MainWindow::applyPreferences(const AppPreferenceValues& values)
     const bool wasUpdating = m_updatingUi;
     m_updatingUi = true;
     syncStrokeStyleControls(effective.tools, effective.penWidthPt);
-    const bool sidebarWasHidden = m_navigation->isHidden();
-    m_sidebarAction->setChecked(values.sidebarVisible);
-    m_navigation->setVisible(values.sidebarVisible);
-    m_splitter->setSizes({values.sidebarWidth, std::max(1, m_splitter->width() - values.sidebarWidth)});
-    if (!values.sidebarVisible) {
-        m_sidebarPreviewTimer->stop();
-        cancelSidebarPreviewRequest();
-    } else if (sidebarWasHidden) {
-        m_sidebarPreviewTimer->start();
-    }
+    if (restoreNavigation) m_navigationHost->restoreLayout(values.navigationLayout, values.sidebarVisible, values.sidebarWidth);
     m_view->setPenColor(effective.penColor);
     m_view->setPenWidth(effective.penWidthPt);
     m_view->setPenOpacity(effective.tools.opacity);
@@ -304,7 +306,7 @@ void MainWindow::applyTheme()
         "QScrollArea{background:%6;border:0;}"
         "QSpinBox,QDoubleSpinBox,QLineEdit,QComboBox{padding:5px;border:1px solid %4;border-radius:4px;background:%3;}"
         "QStatusBar{background:%3;border-top:1px solid %4;}"
-        "QSplitter::handle{background:%4;}"
+        "QMainWindow#navigationDockHost::separator{width:5px;height:5px;background:%4;}"
         "QGroupBox{border:1px solid %4;border-radius:4px;margin-top:10px;padding-top:10px;}"
         "QGroupBox::title{subcontrol-origin:margin;left:10px;}"
     ).arg(window.name(), text.name(), base.name(), border.name(), selected.name(),
@@ -312,15 +314,16 @@ void MainWindow::applyTheme()
     m_view->setDarkTheme(dark);
 }
 
-void MainWindow::persistPreferences(AppPreferenceValues values, bool migrate)
+void MainWindow::persistPreferences(AppPreferenceValues values, bool migrate, bool fromSettings)
 {
     if (m_preferencesBusy || m_backupBusy || !m_preferencesWritable) {
         finishPendingDefaultChange(false);
         return;
     }
     m_view->finishGesture();
-    if (m_sidebarTimer->isActive() && m_navigation->isVisible())
-        values.sidebarWidth = std::clamp(m_splitter->sizes().value(0, values.sidebarWidth), 112, 400);
+    const bool setPanelVisibility = fromSettings && values.sidebarVisible != m_navigationHost->anyOpen();
+    const bool resizePanels = fromSettings && values.sidebarWidth != m_preferences.sidebarWidth;
+    captureNavigationPreferences(values, fromSettings);
     m_sidebarTimer->stop();
     m_backupTimer->stop();
     m_resumeRenderAfterPreferences |= m_renderTimer->isActive();
@@ -329,7 +332,7 @@ void MainWindow::persistPreferences(AppPreferenceValues values, bool migrate)
     updateUi();
     const auto session = m_services;
     const QPointer<MainWindow> window(this);
-    QMetaObject::invokeMethod(m_workerContext, [session, window, values = std::move(values), migrate]() mutable {
+    QMetaObject::invokeMethod(m_workerContext, [session, window, values = std::move(values), migrate, setPanelVisibility, resizePanels]() mutable {
         PreferenceResult result;
         try {
             if (!session->preferences || !session->preferences->canWrite())
@@ -372,7 +375,7 @@ void MainWindow::persistPreferences(AppPreferenceValues values, bool migrate)
         }
         if (!window)
             return;
-        QMetaObject::invokeMethod(window.data(), [window, result] {
+        QMetaObject::invokeMethod(window.data(), [window, result, setPanelVisibility, resizePanels] {
             if (!window)
                 return;
             window->m_preferencesBusy = false;
@@ -382,6 +385,8 @@ void MainWindow::persistPreferences(AppPreferenceValues values, bool migrate)
                 window->m_preferencesValid = true;
                 window->m_preferencesWarning.clear();
                 window->applyPreferences(result.values);
+                if (setPanelVisibility) window->m_navigationHost->setAllOpen(result.values.sidebarVisible);
+                if (resizePanels) window->m_navigationHost->setDockWidths(result.values.sidebarWidth);
                 if(defaultChanged)window->rememberPersistentTool();
                 window->m_backupWarning = result.migrationWarning;
                 window->statusBar()->showMessage(QStringLiteral("设置已保存。"), 5000);
@@ -420,8 +425,7 @@ void MainWindow::openSettings(bool backupManager)
     m_backupTimer->stop();
     auto draft = m_preferences;
     if (m_favoritesBar) draft.favoritesBar = m_favoritesBar->snapshotPreferences();
-    if (m_sidebarTimer->isActive() && m_navigation->isVisible())
-        draft.sidebarWidth = std::clamp(m_splitter->sizes().value(0, draft.sidebarWidth), 112, 400);
+    captureNavigationPreferences(draft);
     m_sidebarTimer->stop();
     SettingsDialog dialog(draft, QCoreApplication::applicationDirPath(), m_preferencesWarning,
                           m_preferencesWritable, this);
@@ -464,7 +468,7 @@ void MainWindow::openSettings(bool backupManager)
             values.favoritesBar.horizontalPositionInitialized = placement.horizontalPositionInitialized;
             m_liveFavorite->queuedBar.reset();
         }
-        persistPreferences(values, dialog.migrateRequested());
+        persistPreferences(values, dialog.migrateRequested(), true);
     } else if (result == 3) {
         m_liveFavorite->queuedBar.reset();
         loadPreferences(true);
@@ -739,8 +743,8 @@ void MainWindow::updateUi()
     m_settingsAction->setEnabled(filesReady && m_preferencesLoaded);
     m_backupsAction->setEnabled(filesReady && m_preferencesLoaded);
     m_overviewAction->setEnabled(filesReady && document);
-    m_sidebarAction->setEnabled(preferencesReady);
-    m_splitter->handle(1)->setEnabled(preferencesReady && !m_settingsDialog);
+    for (auto panel : {NavigationPanels::Outline, NavigationPanels::Pages, NavigationPanels::Annotations})
+        m_navigationHost->action(panel)->setEnabled(!m_settingsDialog && !m_closingAll);
     m_colorAction->setEnabled(preferencesReady);
     m_shapeFillColorAction->setEnabled(preferencesReady);
     m_shapeToolButton->setEnabled(editable);
@@ -1175,13 +1179,15 @@ void MainWindow::closeEvent(QCloseEvent* event)
         event->ignore();auto values=m_preferences;values.favoritesBar=*m_liveFavorite->queuedBar;m_liveFavorite->queuedBar.reset();
         m_closeAfterPreferences=true;persistPreferences(values);return;
     }
-    if (m_sidebarTimer->isActive() && m_preferencesWritable) {
-        event->ignore();
+    if (m_preferencesWritable) {
         auto values = m_preferences;
-        values.sidebarWidth = std::clamp(m_splitter->sizes().value(0, values.sidebarWidth), 112, 400);
-        m_closeAfterPreferences = true;
-        persistPreferences(values);
-        return;
+        captureNavigationPreferences(values);
+        if (values.navigationLayout != m_preferences.navigationLayout || values.sidebarVisible != m_preferences.sidebarVisible) {
+            event->ignore();
+            m_closeAfterPreferences = true;
+            persistPreferences(values);
+            return;
+        }
     }
     event->ignore();
     closeAllTabs();

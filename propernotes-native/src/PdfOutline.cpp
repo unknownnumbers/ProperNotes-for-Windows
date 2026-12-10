@@ -54,7 +54,39 @@ Object localDestination(const pdf::PDFDocument& document, const Dictionary& item
     return item.get("Dest");
 }
 
-int targetPage(const pdf::PDFDocument& document, const PageIndices& pages, const Dictionary& item)
+std::optional<qreal> finiteNumber(qreal value)
+{
+    return std::isfinite(value) ? std::optional<qreal>(value) : std::nullopt;
+}
+
+constexpr qint64 CoordinateScale = 1000000000;
+
+std::optional<OutlineViewport> readViewport(const pdf::PDFDocument& document, const Dictionary& item,
+                                            const pdf::PDFDestination& target)
+{
+    const auto* view = document.getDictionaryFromObject(item.get("ProperNotesView"));
+    if (!view) return {};
+    const auto integer = [&](const char* key) -> qint64 {
+        const auto& value = document.getObject(view->get(key));
+        return value.isInt() ? value.getInteger() : -1;
+    };
+    if (integer("Version") != 1) return {};
+    // An external PDF editor can retarget a bookmark without understanding
+    // our extra settings. In that case follow the new standard destination.
+    const auto binding = pdf::PDFDestination::parse(&document.getStorage(), view->get("Target"));
+    if (binding.getDestinationType() != pdf::DestinationType::XYZ ||
+        binding.getPageReference() != target.getPageReference() || binding.getLeft() != target.getLeft() ||
+        binding.getTop() != target.getTop() || binding.getZoom() != target.getZoom()) return {};
+    const qint64 layout = integer("Layout"), mode = integer("ZoomMode"), zoom = integer("Scale");
+    const qint64 x = integer("AnchorX"), y = integer("AnchorY");
+    if (layout < 0 || layout > 3 || mode < 0 || mode > 3 || zoom < 1000 || zoom > 4 * CoordinateScale ||
+        x < 0 || x > CoordinateScale || y < 0 || y > CoordinateScale) return {};
+    return OutlineViewport{{qreal(x) / CoordinateScale, qreal(y) / CoordinateScale},
+                           qreal(zoom) / CoordinateScale, int(layout), int(mode)};
+}
+
+int targetPage(const pdf::PDFDocument& document, const PageIndices& pages, const Dictionary& item,
+               std::optional<OutlineDestination>& position)
 {
     auto destination = pdf::PDFDestination::parse(&document.getStorage(), localDestination(document, item));
     // Named destinations can refer to a name tree or the legacy /Dests
@@ -66,7 +98,12 @@ int targetPage(const pdf::PDFDocument& document, const PageIndices& pages, const
     }
     if (!destination.isValid() || destination.isNamedDestination()) return -1;
     const auto found = pages.find(destination.getPageReference());
-    return found == pages.end() ? -1 : found->second;
+    if (found == pages.end()) return -1;
+    if (destination.getDestinationType() == pdf::DestinationType::XYZ) {
+        position = OutlineDestination{finiteNumber(destination.getLeft()), finiteNumber(destination.getTop()),
+                                      finiteNumber(destination.getZoom()), readViewport(document, item, destination)};
+    }
+    return found->second;
 }
 
 struct ExistingEntry {
@@ -74,6 +111,7 @@ struct ExistingEntry {
     Object data;
     QString title;
     int page;
+    std::optional<OutlineDestination> destination;
 };
 
 struct ParsedOutline {
@@ -100,11 +138,12 @@ OutlineTree parseSiblings(const pdf::PDFDocument& document, const PageIndices& p
         const auto& dictionary = *value.getDictionary();
         const auto& titleObject = document.getObject(dictionary.get("Title"));
         const QString title = titleObject.isString() ? pdf::PDFEncoding::convertTextString(titleObject.getString()) : QString();
-        const int page = targetPage(document, pages, dictionary);
-        if (!parsed.entries.emplace(id, ExistingEntry{reference, value, title, page}).second) outlineError();
+        std::optional<OutlineDestination> position;
+        const int page = targetPage(document, pages, dictionary, position);
+        if (!parsed.entries.emplace(id, ExistingEntry{reference, value, title, page, position}).second) outlineError();
         if (dictionary.get("Prev") != previous || (parentRef.isReference() && dictionary.get("Parent") != parentRef))
             parsed.editable = false;
-        result.append({id, title, page, parseSiblings(document, pages, parsed, dictionary, current, depth + 1)});
+        result.append({id, title, page, parseSiblings(document, pages, parsed, dictionary, current, depth + 1), position});
         previous = current;
         current = dictionary.get("Next");
     }
@@ -140,7 +179,20 @@ void validateTree(const OutlineTree& tree, const ParsedOutline& source, int page
         const auto old = source.entries.find(item.id);
         if (item.id == 0) {
             if (item.page < 0 || item.page >= pageCount) outlineError();
-        } else if (old == source.entries.end() || old->second.page != item.page || !used.insert(item.id).second) {
+            if (item.destination) {
+                const auto& target = *item.destination;
+                if (!target.left || !target.top || !target.zoom || !target.viewport ||
+                    !std::isfinite(*target.left) || !std::isfinite(*target.top) ||
+                    !std::isfinite(*target.zoom) || *target.zoom <= 0 || *target.zoom > 4) outlineError();
+                const auto& view = *target.viewport;
+                if (view.layout < 0 || view.layout > 3 || view.zoomMode < 0 || view.zoomMode > 3 ||
+                    !std::isfinite(view.zoom) || view.zoom < 0.000001 || view.zoom > 4 ||
+                    !std::isfinite(view.anchor.x()) || !std::isfinite(view.anchor.y()) ||
+                    view.anchor.x() < 0 || view.anchor.x() > 1 || view.anchor.y() < 0 || view.anchor.y() > 1)
+                    outlineError();
+            }
+        } else if (old == source.entries.end() || old->second.page != item.page ||
+                   old->second.destination != item.destination || !used.insert(item.id).second) {
             outlineError();
         }
         if (old == source.entries.end() || old->second.title != item.title) {
@@ -201,8 +253,28 @@ Siblings writeSiblings(pdf::PDFDocumentBuilder& builder, const pdf::PDFDocument&
         if (item.id == 0) {
             pdf::PDFArrayBuilder destination;
             destination.appendItem(Object::createReference(document.getCatalog()->getPage(size_t(item.page))->getPageReference()));
-            destination.appendItem(Object::createName(QByteArray("Fit")));
-            put(updated, "Dest", Object::createArray(std::move(destination)));
+            if (item.destination) {
+                const auto& target = *item.destination;
+                destination.appendItem(Object::createName(QByteArray("XYZ")));
+                destination.appendItem(Object::createReal(*target.left));
+                destination.appendItem(Object::createReal(*target.top));
+                destination.appendItem(Object::createReal(*target.zoom));
+                const Object xyz = Object::createArray(std::move(destination));
+                put(updated, "Dest", xyz);
+                const auto& view = *target.viewport;
+                DictBuilder metadata;
+                put(metadata, "Version", Object::createInteger(1));
+                put(metadata, "Target", xyz);
+                put(metadata, "Layout", Object::createInteger(view.layout));
+                put(metadata, "ZoomMode", Object::createInteger(view.zoomMode));
+                put(metadata, "Scale", Object::createInteger(std::llround(view.zoom * CoordinateScale)));
+                put(metadata, "AnchorX", Object::createInteger(std::llround(view.anchor.x() * CoordinateScale)));
+                put(metadata, "AnchorY", Object::createInteger(std::llround(view.anchor.y() * CoordinateScale)));
+                put(updated, "ProperNotesView", Object::createDictionary(std::move(metadata)));
+            } else {
+                destination.appendItem(Object::createName(QByteArray("Fit")));
+                put(updated, "Dest", Object::createArray(std::move(destination)));
+            }
         }
         put(updated, "Parent", Object::createReference(parent));
         updated.removeEntry("Prev");
@@ -249,7 +321,7 @@ OutlineTree withoutPage(const OutlineTree& tree, int page)
     for (const auto& entry : tree) {
         auto children = withoutPage(entry.children, page);
         if (entry.page == page) result.append(children);
-        else result.append({entry.id, entry.title, entry.page, std::move(children)});
+        else result.append({entry.id, entry.title, entry.page, std::move(children), entry.destination});
     }
     return result;
 }

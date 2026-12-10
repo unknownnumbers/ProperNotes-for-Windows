@@ -2,6 +2,7 @@
 #pragma once
 
 #include "InkCanvas.h"
+#include "OutlineData.h"
 #include <QAbstractScrollArea>
 #include <QHash>
 #include <QMap>
@@ -20,8 +21,9 @@ struct PageGeometry {
 class DocumentView final : public QAbstractScrollArea {
     Q_OBJECT
 public:
-    enum class LayoutMode { SinglePage, FacingPages, SingleContinuous, FacingContinuous };
-    enum class ZoomMode { Free, FitWidth, FitPage, FitHeight };
+    // These values are part of the ProperNotesView v1 PDF bookmark format.
+    enum class LayoutMode { SinglePage = 0, FacingPages = 1, SingleContinuous = 2, FacingContinuous = 3 };
+    enum class ZoomMode { Free = 0, FitWidth = 1, FitPage = 2, FitHeight = 3 };
     Q_ENUM(LayoutMode)
     Q_ENUM(ZoomMode)
     struct ViewState {
@@ -53,6 +55,8 @@ public:
     int currentPage() const { return m_currentPage; }
     int pageCount() const { return int(m_pages.size()); }
     void goToPage(int page);
+    std::optional<OutlineDestination> captureOutlineDestination(int page) const;
+    void followOutline(const OutlineEntry& entry);
     ViewState captureViewState() const;
     void restoreViewState(const ViewState& state);
     void setRenderingSuspended(bool suspended);

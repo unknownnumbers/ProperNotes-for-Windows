@@ -258,6 +258,11 @@ void MainWindow::addOutlineEntry()
     const auto session = m_session;
     const quint64 generation = m_documentGeneration;
     const int page = m_currentPage;
+    const auto destination = m_view->captureOutlineDestination(page);
+    if (!destination) {
+        showError(QStringLiteral("无法读取当前页的可见位置。请移到要记录的位置后再添加目录项。"));
+        return;
+    }
     bool accepted = false;
     const QString title = QInputDialog::getText(this, QStringLiteral("添加目录项"), QStringLiteral("标题"),
         QLineEdit::Normal, QStringLiteral("第 %1 页").arg(page + 1), &accepted).trimmed();
@@ -267,7 +272,7 @@ void MainWindow::addOutlineEntry()
         return;
     }
     auto outline = m_outline;
-    outline.append(OutlineEntry{0, title, page, {}});
+    outline.append(OutlineEntry{0, title, page, {}, destination});
     editOutline(outline, QStringLiteral("第 %1 页 · 添加目录项“%2”").arg(page + 1).arg(title.simplified()));
 }
 
@@ -279,15 +284,15 @@ void MainWindow::editOutline(const OutlineTree& outline, const QString& descript
 }
 
 void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
-                                      std::function<bool(PdfDocument&)> operation, std::optional<bool> redo)
+                                      std::function<bool(PdfDocument&)> operation, std::optional<HistoryJump> history)
 {
     if (!canEditStructure()) return;
     m_view->finishGesture();
     const auto view = m_view->captureViewState();
     const auto annotations = m_pageAnnotations;
     const auto session = m_session;
-    const bool changesPages = edit.index >= 0;
-    const bool recordHistory = !redo && m_preferences.editHistoryLimit > 0;
+    const bool changesPages = history ? !history->pageChanges.isEmpty() : edit.index >= 0;
+    const bool recordHistory = !history && m_preferences.editHistoryLimit > 0;
     const QPointer<MainWindow> window(this);
     m_fileBusy = true;
     if (changesPages) resetTextSearch(false);
@@ -295,7 +300,8 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
     updateUi();
     statusBar()->showMessage(QStringLiteral("正在更新 PDF…"));
     QMetaObject::invokeMethod(m_workerContext,
-        [window, session, annotations, view, edit = std::move(edit), reason, operation = std::move(operation), redo, changesPages, recordHistory]() mutable {
+        [window, session, annotations, view, edit = std::move(edit), reason, operation = std::move(operation),
+         history = std::move(history), changesPages, recordHistory]() mutable {
             StructureResult result;
             PdfDocument::StructureState rollback;
             auto* document = session->document.get();
@@ -305,18 +311,36 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
                 else {
                     // Keep annotations authored on the GUI thread with the page
                     // tree snapshot so undo restores deleted pages and their ink.
-                    for (auto it = annotations.cbegin(); it != annotations.cend(); ++it) {
-                        if (document->annotations(it.key()) != it.value() && !document->setAnnotations(it.key(), it.value())) {
-                            result.error = document->lastError();
-                            break;
+                    const auto syncAnnotations = [&](const QMap<int, PageAnnotations>& pages) {
+                        QVector<int> changedPages;
+                        for (auto it = pages.cbegin(); it != pages.cend(); ++it) {
+                            if (document->annotations(it.key()) != it.value()) changedPages.append(it.key());
                         }
-                    }
+                        // A bulk jump may remove objects from one page and add them to
+                        // another. Free the old IDs and budget before filling either page.
+                        if (history && changedPages.size() > 1) {
+                            for (int page : std::as_const(changedPages)) {
+                                if (!document->setAnnotations(page, PageAnnotations{})) {
+                                    result.error = document->lastError();
+                                    return;
+                                }
+                            }
+                        }
+                        for (int page : std::as_const(changedPages)) {
+                            if (!document->setAnnotations(page, pages.value(page))) {
+                                result.error = document->lastError();
+                                return;
+                            }
+                        }
+                    };
+                    if (!history) syncAnnotations(annotations);
                     if (result.error.isEmpty()) {
                         rollback = document->captureStructure();
-                        changed = redo ? document->restoreStructure(*redo ? edit.after : edit.before) : operation(*document);
+                        changed = history ? document->restoreStructure(history->redo ? edit.after : edit.before) : operation(*document);
                         if (!changed) result.error = document->lastError();
+                        else if (history) syncAnnotations(history->annotations);
                     }
-                    if (changed) {
+                    if (changed && result.error.isEmpty()) {
                         if (recordHistory) {
                             edit.before = rollback;
                             edit.after = document->captureStructure();
@@ -328,7 +352,7 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
                         if (changesPages) {
                             // Retain the GUI values as well as the worker's PDF
                             // snapshots, which normalize colors for storage.
-                            if (!redo) {
+                            if (!history) {
                                 if (recordHistory) edit.beforeAnnotations = annotations;
                                 if (edit.pageDelta == 0) edit.afterAnnotations = annotations;
                                 else {
@@ -339,7 +363,7 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
                                     }
                                 }
                             }
-                            result.annotations = redo && !*redo ? edit.beforeAnnotations : edit.afterAnnotations;
+                            result.annotations = history ? history->annotations : edit.afterAnnotations;
                             for (int page = 0; page < document->pageCount(); ++page) {
                                 result.geometry.append({document->pageRect(page), document->pageSize(page), document->pageToDisplayTransform(page)});
                                 result.paperStyles.append(document->paperStyle(page));
@@ -356,7 +380,8 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
             if (!ok && changed) document->restoreStructure(rollback);
             if (!window) return;
             QMetaObject::invokeMethod(window.data(),
-                [window, view = view, edit = std::move(edit), reason, redo, changesPages, recordHistory, ok, result = std::move(result)]() mutable {
+                [window, view = view, edit = std::move(edit), reason, history = std::move(history),
+                 changesPages, recordHistory, ok, result = std::move(result)]() mutable {
                     if (!window) return;
                     if (!ok) {
                         window->finishFileOperation();
@@ -365,11 +390,13 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
                         return;
                     }
                     const int index = edit.index;
-                    const int delta = redo && !*redo ? -edit.pageDelta : edit.pageDelta;
-                    if (redo) {
-                        auto& source = *redo ? window->m_editRedo : window->m_editUndo;
-                        auto& destination = *redo ? window->m_editUndo : window->m_editRedo;
-                        destination.append(source.takeLast());
+                    QVector<QPair<int, int>> pageChanges;
+                    if (history) pageChanges = history->pageChanges;
+                    else if (changesPages) pageChanges.append(qMakePair(index, edit.pageDelta));
+                    if (history) {
+                        auto& source = history->redo ? window->m_editRedo : window->m_editUndo;
+                        auto& destination = history->redo ? window->m_editUndo : window->m_editRedo;
+                        for (int step = 0; step < history->steps; ++step) destination.append(source.takeLast());
                     } else if (recordHistory) {
                         window->pushEditHistory({-1, {}, {}, reason, {}, result.historyBytes, std::move(edit)});
                     }
@@ -383,21 +410,19 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
                         window->m_paperStyles = std::move(result.paperStyles);
                         window->m_pageAnnotations = std::move(result.annotations);
                         window->m_pageCount = int(window->m_geometry.size());
-                        const int nearest = std::min(index, window->m_pageCount - 1);
-                        const auto remap = [index, delta, nearest](int page) {
-                            if (page < index) return page;
-                            if (delta < 0 && page < index - delta) return nearest;
-                            return page + delta;
-                        };
-                        if (delta != 0) {
-                            window->remapViewHistoryPages(index, delta);
+                        bool topologyChanged = false;
+                        for (const auto& [first, delta] : std::as_const(pageChanges)) {
+                            if (delta == 0) continue;
+                            topologyChanged = true;
+                            window->remapViewHistoryPages(first, delta);
                             auto& clipboard = window->m_objectClipboard;
                             if (window->m_activeTab >= 0 && clipboard.tabId == window->m_tabs[window->m_activeTab]->id) {
-                                if (delta < 0 && clipboard.sourcePage >= index && clipboard.sourcePage < index - delta) clipboard = {};
-                                else clipboard.sourcePage = remap(clipboard.sourcePage);
+                                if (delta < 0 && clipboard.sourcePage >= first && clipboard.sourcePage < first - delta) clipboard = {};
+                                else if (clipboard.sourcePage >= first) clipboard.sourcePage += delta;
                             }
                         }
-                        if (delta != 0 || !view.valid || view.page != nearest) {
+                        const int nearest = std::clamp(history ? history->focusPage : index, 0, window->m_pageCount - 1);
+                        if (topologyChanged || !view.valid || view.page != nearest) {
                             view.page = nearest;
                             view.pdfAnchor = window->m_geometry[nearest].pdfRect.center();
                             view.viewportAnchor = QPointF(0.5, 0.5);
@@ -414,6 +439,13 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
                         window->m_annotationList->setDocument(window->m_pageAnnotations, window->m_currentPage);
                         window->m_restoringView = false;
                         window->viewChanged(window->m_view->captureViewState(), QStringLiteral("paper"));
+                    } else if (history && !history->touchedPages.isEmpty()) {
+                        window->m_pageAnnotations = std::move(history->annotations);
+                        window->refreshHistoryPages(history->touchedPages);
+                    }
+                    if (history) {
+                        const auto& boundary = history->redo ? window->m_editUndo.back() : window->m_editRedo.back();
+                        if (!boundary.structure) window->locateHistoryAnnotation(boundary, history->redo);
                     }
                     window->refreshDirtyState();
                     window->stashActiveTab();
@@ -421,8 +453,9 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
                     window->m_readingControls->revealEdits();
                     window->scheduleWorkspaceSave();
                     window->scheduleBackup();
-                    const QString message = !redo ? reason + QStringLiteral(" · 保存 PDF 后写入文件")
-                        : (*redo ? QStringLiteral("已重做 %1") : QStringLiteral("已撤销 %1")).arg(reason);
+                    const QString message = !history ? reason + QStringLiteral(" · 保存 PDF 后写入文件")
+                        : (history->redo ? QStringLiteral("已重做 %1 步 · %2") : QStringLiteral("已撤销 %1 步 · %2"))
+                            .arg(history->steps).arg(reason);
                     window->statusBar()->showMessage(message, 5000);
                 }, Qt::QueuedConnection);
         }, Qt::QueuedConnection);

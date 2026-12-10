@@ -239,7 +239,7 @@ void MainWindow::commitAnnotations(int page, const PageAnnotations& before, cons
     refreshDirtyState();
     ++m_contentRevision;
     m_sidebarReady.remove(page);
-    if (auto* item = m_pages->item(page)) item->setIcon(m_sidebarPlaceholder);
+    if (auto* item = m_pages->item(page)) item->setData(Qt::DecorationRole, {});
     m_sidebarPreviewTimer->start();
     updateUi();
     m_readingControls->revealEdits();
@@ -299,28 +299,76 @@ void MainWindow::refreshDirtyState()
     m_dirty = m_structureRevision != m_savedStructureRevision || m_pageAnnotations != m_savedAnnotations;
 }
 
-void MainWindow::editHistory(bool redo)
+void MainWindow::editHistory(bool redo, int steps)
 {
-    if (m_fileBusy || m_readOnly || m_view->isTextEditing()) return;
+    if (m_fileBusy || m_readOnly || m_view->isTextEditing() || m_closingAll || m_thumbnailBrowser || m_settingsDialog) return;
     m_view->finishGesture();
     auto& source = redo ? m_editRedo : m_editUndo;
     auto& destination = redo ? m_editUndo : m_editRedo;
-    if (source.isEmpty()) return;
-    if (source.back().structure) {
-        performStructureEdit(*source.back().structure, source.back().description, {}, redo);
+    if (steps < 1 || steps > source.size()) return;
+
+    HistoryJump jump;
+    jump.redo = redo;
+    jump.steps = steps;
+    jump.annotations = m_pageAnnotations;
+    const StructureEdit* lastStructure = nullptr;
+    int pageCount = m_pageCount;
+    for (int n = 0; n < steps; ++n) {
+        const auto& record = source.at(source.size() - 1 - n);
+        if (record.structure) {
+            lastStructure = &*record.structure;
+            if (lastStructure->index >= 0) {
+                const int delta = redo ? lastStructure->pageDelta : -lastStructure->pageDelta;
+                pageCount += delta;
+                jump.pageChanges.append(qMakePair(lastStructure->index, delta));
+                jump.annotations = redo ? lastStructure->afterAnnotations : lastStructure->beforeAnnotations;
+                jump.touchedPages.clear();
+                jump.focusPage = std::min(lastStructure->index, pageCount - 1);
+            }
+        } else {
+            jump.annotations.insert(record.page, redo ? record.after : record.before);
+            jump.touchedPages.insert(record.page);
+            jump.focusPage = record.page;
+        }
+    }
+    if (lastStructure) {
+        if (!canEditStructure()) {
+            statusBar()->showMessage(QStringLiteral("当前 PDF 正忙，请稍后再操作这段历史。"), 4000);
+            return;
+        }
+        // Each structure snapshot contains the entire PDF structure. Restore
+        // the last selected one once, then commit the stack range on success.
+        const auto description = source.at(source.size() - steps).description;
+        performStructureEdit(*lastStructure, description, {}, std::move(jump));
         return;
     }
-    const auto record = source.takeLast();
-    const auto value = redo ? record.after : record.before;
-    m_pageAnnotations.insert(record.page, value);
-    m_annotationList->updatePageAnnotations(record.page, value);
-    destination.append(record);
-    m_view->updatePageAnnotations(record.page, value);
+    m_pageAnnotations = std::move(jump.annotations);
+    for (int n = 0; n < steps; ++n) destination.append(source.takeLast());
     ++m_contentRevision;
+    refreshHistoryPages(jump.touchedPages);
+    locateHistoryAnnotation(destination.back(), redo);
     refreshDirtyState();
-    m_sidebarReady.remove(record.page);
-    if (auto* item = m_pages->item(record.page)) item->setIcon(m_sidebarPlaceholder);
+    updateUi();
+    scheduleWorkspaceSave();
+    m_readingControls->revealEdits();
+    if (steps > 1) statusBar()->showMessage((redo ? QStringLiteral("已重做 %1 步") : QStringLiteral("已撤销 %1 步")).arg(steps), 5000);
+}
+
+void MainWindow::refreshHistoryPages(const QSet<int>& pages)
+{
+    for (int page : pages) {
+        const auto value = m_pageAnnotations.value(page);
+        m_annotationList->updatePageAnnotations(page, value);
+        m_view->updatePageAnnotations(page, value);
+        m_sidebarReady.remove(page);
+        if (auto* item = m_pages->item(page)) item->setData(Qt::DecorationRole, {});
+    }
     m_sidebarPreviewTimer->start();
+}
+
+void MainWindow::locateHistoryAnnotation(const EditRecord& record, bool redo)
+{
+    const auto& value = redo ? record.after : record.before;
     auto state = m_view->captureViewState();
     state.page = record.page;
     QRectF focus = focusBounds(value, record.focus);
@@ -363,8 +411,6 @@ void MainWindow::editHistory(bool redo)
     m_restoringView = true;
     m_view->restoreViewState(state);
     m_restoringView = false;
-    updateUi();
-    scheduleWorkspaceSave();
 }
 
 bool MainWindow::canUseObjectClipboard() const
@@ -696,6 +742,7 @@ void MainWindow::viewChanged(const DocumentView::ViewState& state, const QString
     if (m_restoringView || !state.valid || m_pageCount < 1) return;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     if (m_viewHistoryIndex >= 0 && sameView(m_viewHistory[m_viewHistoryIndex], state)) return;
+    ++m_viewHistoryRevision;
     const bool coalesce = m_viewHistoryIndex > 0 && m_viewHistoryIndex == m_viewHistory.size() - 1 &&
         reason == m_lastViewReason && (reason == QStringLiteral("scroll") || reason == QStringLiteral("zoom") ||
                                      reason == QStringLiteral("resize")) && now - m_lastViewChangeMs < 650;
@@ -724,6 +771,7 @@ QStringList MainWindow::viewHistoryLabels(int direction) const
 
 void MainWindow::trimViewHistories()
 {
+    ++m_viewHistoryRevision;
     trimViewHistory(m_viewHistory, m_viewHistoryIndex, m_preferences.viewHistoryLimit);
     for (const auto& tab : std::as_const(m_tabs))
         trimViewHistory(tab->viewHistory, tab->viewHistoryIndex, m_preferences.viewHistoryLimit);
@@ -731,6 +779,7 @@ void MainWindow::trimViewHistories()
 
 void MainWindow::remapViewHistoryPages(int first, int delta)
 {
+    ++m_viewHistoryRevision;
     QVector<DocumentView::ViewState> remapped;
     remapped.reserve(m_viewHistory.size());
     int cursor = -1;
@@ -749,15 +798,17 @@ void MainWindow::remapViewHistoryPages(int first, int delta)
 
 void MainWindow::navigateHistory(int direction)
 {
-    if (m_fileBusy || m_thumbnailBrowser) return;
+    if (m_fileBusy || m_thumbnailBrowser || m_settingsDialog || m_closingAll) return;
+    m_view->finishGesture();
     const int next = m_viewHistoryIndex + direction;
     if (next < 0 || next >= m_viewHistory.size()) return;
-    m_view->finishGesture();
+    ++m_viewHistoryRevision;
     m_viewHistoryIndex = next;
     m_restoringView = true;
     m_view->restoreViewState(m_viewHistory[next]);
     m_restoringView = false;
     m_lastViewReason.clear(); updateUi();scheduleWorkspaceSave();
+    m_readingControls->revealHistory();
 }
 
 void MainWindow::goToPage(int page)
@@ -774,9 +825,8 @@ void MainWindow::requestPageRender(int page, qreal scale, quint64 id, int route)
     RenderedPage cachedRaster;
     QSize previewSize;
     if (route == 2) {
-        const QSize maximumSize = m_pages->iconSize();
         const QSizeF display = m_geometry.at(page).displaySize;
-        previewSize = QSize(qCeil(display.width() * scale), qCeil(display.height() * scale)).boundedTo(maximumSize);
+        previewSize = QSize(qCeil(display.width() * scale), qCeil(display.height() * scale));
         cachedRaster = m_view->cachedPageRaster(page);
         if (cachedRaster.image.width() < previewSize.width() || cachedRaster.image.height() < previewSize.height())
             cachedRaster = {};
@@ -829,20 +879,27 @@ void MainWindow::requestPageRender(int page, qreal scale, quint64 id, int route)
                     for (const auto& text : annotations.textBoxes) paintTextBox(painter, text);
                     painter.end();
                     if (auto* item = window->m_pages->item(page)) {
-                        QPixmap icon(window->m_pages->iconSize());
-                        icon.fill(Qt::transparent);
-                        QPainter iconPainter(&icon);
-                        iconPainter.drawImage(QPoint((icon.width() - image.width()) / 2, (icon.height() - image.height()) / 2), image);
-                        iconPainter.end();
                         item->setToolTip({});
-                        item->setIcon(QIcon(icon));
+                        item->setData(Qt::DecorationRole, QPixmap::fromImage(std::move(image)));
                     }
                     window->m_sidebarIcons.removeAll(page);
                     window->m_sidebarIcons.append(page);
-                    while (window->m_sidebarIcons.size() > 128) {
-                        const int victim = window->m_sidebarIcons.takeFirst();
-                        if (auto* item = window->m_pages->item(victim)) item->setIcon(window->m_sidebarPlaceholder);
-                        window->m_sidebarReady.remove(victim);
+                    qsizetype bytes = 0;
+                    const QRect visible = window->m_pages->viewport()->rect();
+                    for (qsizetype i = window->m_sidebarIcons.size(); i-- > 0;) {
+                        const int candidate = window->m_sidebarIcons[i];
+                        auto* item = window->m_pages->item(candidate);
+                        if (!item) continue;
+                        const auto pixmap = item->data(Qt::DecorationRole).value<QPixmap>();
+                        const qsizetype cost = qsizetype(pixmap.width()) * pixmap.height() * 4;
+                        if ((bytes + cost > 24 * 1024 * 1024 || window->m_sidebarIcons.size() - i > 128)
+                            && !window->m_pages->visualItemRect(item).intersects(visible)) {
+                            item->setData(Qt::DecorationRole, {});
+                            window->m_sidebarReady.remove(candidate);
+                            window->m_sidebarIcons.removeAt(i);
+                        } else {
+                            bytes += cost;
+                        }
                     }
                 } else if (auto* item = window->m_pages->item(page)) item->setToolTip(result.error);
                 QTimer::singleShot(0, window.data(), [window] {
@@ -869,7 +926,7 @@ void MainWindow::cancelSidebarPreviewRequest()
 
 void MainWindow::refreshSidebarPreview()
 {
-    if (m_fileBusy || !m_pages->isVisible() || m_pageCount < 1 || m_thumbnailBrowser) return;
+    if (m_fileBusy || !pagesPanelVisible() || m_pageCount < 1 || m_thumbnailBrowser) return;
     const QRect viewport = m_pages->viewport()->rect();
     if (viewport.isEmpty()) return;
     const auto rowRect = [this](int page) { return m_pages->visualRect(m_pages->model()->index(page, 0)); };
@@ -878,7 +935,7 @@ void MainWindow::refreshSidebarPreview()
         cancelSidebarPreviewRequest();
     }
 
-    // Row geometry is ordered because this is a flat list with a fixed icon size.
+    // The flat list stays ordered for pages of different aspect ratios.
     int first = 0;
     int end = m_pageCount;
     while (first < end) {
@@ -887,7 +944,6 @@ void MainWindow::refreshSidebarPreview()
         else end = middle;
     }
 
-    const QSize maximumSize = m_pages->iconSize();
     for (int page = first; page < m_pageCount; ++page) {
         const QRect row = rowRect(page);
         if (row.top() > viewport.bottom()) break;
@@ -897,7 +953,7 @@ void MainWindow::refreshSidebarPreview()
         if (display.width() <= 0 || display.height() <= 0) continue;
         m_sidebarPendingPage = page;
         m_sidebarRequestBusy = true;
-        const qreal scale = std::min(maximumSize.width() / display.width(), maximumSize.height() / display.height());
+        const qreal scale = m_pages->rasterScale(display);
         requestPageRender(page, std::nextafter(scale, qreal(0)), ++m_sidebarRequest, 2);
         return;
     }
