@@ -5,7 +5,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLabel>
 #include <QLayout>
 #include <QScopedValueRollback>
 #include <QTabBar>
@@ -51,7 +50,6 @@ void NavigationPanels::resetLayout()
     for (int i = 0; i < Count; ++i) moveTab(Panel(i), Pages);
     m_groups[Pages].tabs->setCurrentWidget(m_contents[Pages]);
     m_groups[Pages].dock->show();
-    m_groups[Pages].handle->setText(groupTitle(Pages));
     m_groups[Pages].dock->setWindowTitle(groupTitle(Pages));
 }
 

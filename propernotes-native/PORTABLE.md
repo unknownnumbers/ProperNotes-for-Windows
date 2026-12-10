@@ -18,11 +18,11 @@ the new program folder. Existing backup files stay in their original locations.
 ### Outline and quick page editing
 
 Outline, Pages and Annotations each have an icon on the left. By default the
-three panels share a tab group. To combine two floating windows, drag the title
-of one over the other. Wait for the destination to light up and show the prompt
-to release and merge as tabs, then release. Moving away clears the preview.
-To move only one panel from an existing group, drag its tab. To use a touch
-menu instead, open the panel’s ⋯ button and choose the destination group.
+three panels share a tab group. The top row contains the tabs on the left and
+the menu, float/dock and close buttons on the right. Select a tab to switch
+panels. Drag its label to move that panel, or drag the empty part of the top
+row to move the whole group. To merge floating panels, release when the
+destination lights up with the merge prompt. The ⋯ menu can also merge panels.
 The left icons reopen panels you have closed.
 
 To make the Favorites toolbar more compact, unlock it with the pin. Drag a
@@ -388,7 +388,7 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 ### 目錄與快速頁面操作
 
-左側各有「目錄」「頁面」「批注」圖示，三個面板預設合成一組分頁。若目錄和頁面已浮動，從目錄的標題拖到頁面上，等目標亮起並顯示「松开后合并为标签」再放開，兩者便會共用一個浮動視窗。離開目標會撤下提示。在已有的群組中，拖單一分頁可只移動該欄目。也可以點面板的「⋯」，直接選擇要合併到哪個群組。關閉的面板可從左側圖示重新開啟。
+左側各有「目錄」「頁面」「批注」圖示。面板頂列左側直接顯示可點選的分頁，右側保留「⋯」、浮動／停靠及關閉按鈕。拖分頁可移動單一欄目，拖頂列空白處可移動整組。當另一個面板亮起並顯示「松开后合并为标签」，放開即可合併。也可點「⋯」選擇合併目標，或從左側圖示重新打開已關閉的欄目。
 
 要縮小收藏工具列，先解除圖釘鎖定。直向拖左、右邊緣；橫向拖上、下邊緣。停靠時可拖靠文件的內側邊緣。按鈕、圖示和筆寬角標會一起縮放。在「設定 → 外觀與介面 → 收藏工具列」也能直接輸入兩個方向的尺寸，各自記憶。範圍是 48 至 160 個邏輯像素，原始尺寸為 80。
 
@@ -527,7 +527,7 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 
 ### 目录与快捷页面操作
 
-左侧各有「目录」「页面」「批注」图标，三个面板默认合成一组标签。如果目录和页面已悬浮，抓住目录的标题拖到页面上，等目标亮起并显示「松开后合并为标签」再松手，两者便会共用一个悬浮窗口。移出目标会撤下提示。在已有组里拖单个标签，可以只移走该栏目。用触屏时也可以点面板的「⋯」，直接选择「合并到」哪个组。关闭的面板可从左侧图标重新打开。
+左侧各有「目录」「页面」「批注」图标。面板顶栏左侧直接显示可点击的标签，右侧保留「⋯」、悬浮／停靠和关闭按钮。拖标签可移动单个栏目，拖顶栏空白处可移动整组。当另一个面板亮起并显示「松开后合并为标签」，松手即可合并。也可点「⋯」选择合并目标，或从左侧图标重新打开已关闭的栏目。
 
 要缩小收藏工具栏，先解除图钉锁定。竖排拖左右边缘，横排拖上下边缘。停靠时可拖靠文档的内侧边缘。按钮、图标和笔宽角标一起缩放。在「设置 → 外观与界面 → 收藏工具栏」也能直接输入两个方向的尺寸，各自记忆。范围是 48 到 160 个逻辑像素，原始尺寸为 80。
 

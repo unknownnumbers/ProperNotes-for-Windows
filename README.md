@@ -8,6 +8,12 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
+0.3.30 combines navigation tabs and window controls in a single header row.
+
+原生 0.3.30 將目錄、頁面與批注分頁移到頂列，與視窗按鈕共用一列。
+
+原生 0.3.30 将目录、页面与批注标签移到顶栏，与窗口按钮共用一行。
+
 0.3.29 previews tab merges while dragging navigation panels, resizes the Favorites toolbar and its icons together, and defaults bookmarks without zoom to Fit Page.
 
 原生 0.3.29 在拖動導覽面板時預覽放開後的分頁合併結果。收藏工具列和圖示可一起縮放，書籤未指定縮放時預設為適合頁面。

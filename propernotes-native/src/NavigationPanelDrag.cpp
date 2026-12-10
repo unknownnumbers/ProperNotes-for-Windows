@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "NavigationPanels.h"
+#include <QAbstractButton>
 #include <QApplication>
 #include <QDockWidget>
 #include <QKeyEvent>
@@ -36,9 +37,10 @@ NavigationPanels::Destination NavigationPanels::destinationAt(const QPoint& pos)
         if (origin == i) {
             if (!m_drag.whole) {
                 const auto* bar = g.tabs->tabBar();
-                const QPoint local = bar->mapFromGlobal(pos);
-                if (bar->isVisible() && bar->rect().contains(local))
-                    return {Drop::Reorder, i, Qt::NoDockWidgetArea, bar->tabAt(local)};
+                if (hit == bar) {
+                    const int index = bar->tabAt(bar->mapFromGlobal(pos));
+                    if (index >= 0) return {Drop::Reorder, i, Qt::NoDockWidgetArea, index};
+                }
             }
             if (m_drag.whole) return {};
         }
@@ -243,26 +245,37 @@ bool NavigationPanels::dragEvent(QObject* watched, QEvent* event)
     if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonDblClick) return false;
     auto* mouse = static_cast<QMouseEvent*>(event);
     if (mouse->button() != Qt::LeftButton) return false;
+    auto* receiver = qobject_cast<QWidget*>(watched);
+    if (!receiver) return false;
+    const QPoint pos = mouse->globalPosition().toPoint();
     for (int i = 0; i < Count; ++i) {
         const auto& g = m_groups[i];
         auto* bar = g.tabs->tabBar();
-        const bool whole = watched == g.handle;
-        if (!whole && watched != bar) continue;
+        auto* corner = g.tabs->cornerWidget(Qt::TopRightCorner);
+        if (receiver != g.handle && receiver != bar && receiver != g.tabs && receiver != corner) continue;
+        const QPoint local = g.tabs->mapFromGlobal(pos);
+        // Depending on style, the strip between the final tab and the corner
+        // controls may belong to the tab bar, the tab widget or its corner.
+        const int headerBottom = std::max(bar->geometry().bottom(), corner ? corner->geometry().bottom() : -1);
+        if (!g.tabs->rect().contains(local) || local.y() > headerBottom) continue;
+        if (qobject_cast<QAbstractButton*>(g.tabs->childAt(local))) continue;
+        const int index = receiver == bar ? bar->tabAt(bar->mapFromGlobal(pos)) : -1;
+        bool whole = true;
+        if (index >= 0) {
+            g.tabs->setCurrentIndex(index);
+            bar->setFocus(Qt::MouseFocusReason);
+            for (int other = 0; other < bar->count(); ++other) {
+                if (other != index && bar->isTabVisible(other)) { whole = false; break; }
+            }
+        }
         if (whole && type == QEvent::MouseButtonDblClick) {
             g.dock->setFloating(!g.dock->isFloating());
             g.dock->show();
             return true;
         }
-        if (!whole) {
-            const int index = bar->tabAt(mouse->position().toPoint());
-            if (index < 0) return false;
-            g.tabs->setCurrentIndex(index);
-            bar->setFocus(Qt::MouseFocusReason);
-        }
         const Panel source = currentPanel(i);
         if (source == Count) return false;
-        const QPoint pos = mouse->globalPosition().toPoint();
-        m_drag.handle = whole ? static_cast<QWidget*>(g.handle) : static_cast<QWidget*>(bar);
+        m_drag.handle = receiver;
         m_drag.source = source;
         m_drag.whole = whole;
         m_drag.pressed = pos;

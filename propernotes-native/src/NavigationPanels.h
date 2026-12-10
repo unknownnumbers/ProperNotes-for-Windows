@@ -38,7 +38,7 @@ private:
     struct Group {
         QDockWidget* dock = nullptr;
         QTabWidget* tabs = nullptr;
-        QLabel* handle = nullptr;
+        QWidget* handle = nullptr;
     };
     enum class Drop { None, Tab, Above, Below, AtEdge, Reorder, Keep };
     struct Destination {

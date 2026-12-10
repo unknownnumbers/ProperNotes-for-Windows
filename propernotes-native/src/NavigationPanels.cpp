@@ -6,7 +6,6 @@
 #include <QCursor>
 #include <QDockWidget>
 #include <QHBoxLayout>
-#include <QLabel>
 #include <QScopedValueRollback>
 #include <QScreen>
 #include <QStyle>
@@ -38,20 +37,45 @@ NavigationPanels::NavigationPanels(QWidget* outline, QWidget* pages, QWidget* an
         entry->setToolTip(QStringLiteral("显示或收起%1面板").arg(titles[i]));
         connect(entry, &QAction::triggered, this, [this, i](bool open) { openPanel(Panel(i), open); });
 
-        auto* title = new QWidget(dock);
-        auto* row = new QHBoxLayout(title);
-        row->setContentsMargins(4, 0, 2, 0);
+        // The real page tabs and their corner controls form the dock's only header.
+        // Qt uses the custom title widget's layout sizeHint even when it is hidden.
+        auto* emptyTitle = new QWidget(dock);
+        auto* emptyLayout = new QHBoxLayout(emptyTitle);
+        emptyLayout->setContentsMargins(0, 0, 0, 0);
+        dock->setTitleBarWidget(emptyTitle);
+
+        auto* tabs = g.tabs = new QTabWidget(dock);
+        tabs->setDocumentMode(true);
+        tabs->setTabBarAutoHide(false);
+        tabs->setUsesScrollButtons(true);
+        tabs->setElideMode(Qt::ElideRight);
+        auto* bar = tabs->tabBar();
+        bar->setObjectName(QStringLiteral("navigationHeaderTabs"));
+        bar->setExpanding(false);
+        bar->setFocusPolicy(Qt::StrongFocus);
+        bar->setAccessibleName(QStringLiteral("导航栏目"));
+        bar->setToolTip(QStringLiteral("点选切换栏目，拖动标签移动栏目，拖动空白处移动整组。"));
+        // QTabWidget caps the height of a corner widget to the tab size hint.
+        // Leave enough room for the menu button and the native tab base.
+        bar->setStyleSheet(QStringLiteral("QTabBar#navigationHeaderTabs::tab{min-height:36px;}"
+                                          "QTabBar#navigationHeaderTabs QToolButton{padding:0;}"));
+        dock->setWidget(tabs);
+
+        auto* controls = new QWidget(tabs);
+        auto* row = new QHBoxLayout(controls);
+        row->setContentsMargins(0, 0, 2, 0);
         row->setSpacing(0);
-        g.handle = new QLabel(title);
-        g.handle->setMargin(3);
-        g.handle->setMinimumWidth(25);
-        g.handle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        g.handle = new QWidget(controls);
+        g.handle->setFixedWidth(24);
         g.handle->setCursor(Qt::OpenHandCursor);
-        g.handle->setToolTip(QStringLiteral("拖动标题移动整组；拖到其他栏目可合并为标签。"));
-        row->addWidget(g.handle, 1);
-        row->addWidget(createPanelMergeButton(this, [this, i] { return currentPanel(i); }, title));
-        const auto titleButton = [this, row, title](QStyle::StandardPixmap icon, const QString& label) {
-            auto* button = new QToolButton(title);
+        g.handle->setAccessibleName(QStringLiteral("移动整组栏目"));
+        g.handle->setToolTip(QStringLiteral("拖动空白处可移动整组，拖到其他栏目可合并为标签。"));
+        row->addWidget(g.handle);
+        auto* menu = createPanelMergeButton(this, [this, i] { return currentPanel(i); }, controls);
+        menu->setStyleSheet(QStringLiteral("QToolButton{padding:0;}QToolButton::menu-indicator{width:0;height:0;}"));
+        row->addWidget(menu);
+        const auto titleButton = [this, row, controls](QStyle::StandardPixmap icon, const QString& label) {
+            auto* button = new QToolButton(controls);
             button->setIcon(style()->standardIcon(icon));
             button->setToolTip(label);
             button->setAccessibleName(label);
@@ -68,12 +92,7 @@ NavigationPanels::NavigationPanels(QWidget* outline, QWidget* pages, QWidget* an
             const auto panel = currentPanel(i);
             if (panel != Count) openPanel(panel, false);
         });
-        dock->setTitleBarWidget(title);
-        g.tabs = new QTabWidget(dock);
-        g.tabs->setTabBarAutoHide(true);
-        g.tabs->tabBar()->setExpanding(false);
-        g.tabs->tabBar()->setToolTip(QStringLiteral("拖动单个标签可重新排列、分离或与其他栏目合并。"));
-        dock->setWidget(g.tabs);
+        tabs->setCornerWidget(controls, Qt::TopRightCorner);
         connect(g.tabs, &QTabWidget::currentChanged, this, [this] { syncGroups(); });
         connect(dock, &QDockWidget::visibilityChanged, this, [this] { syncGroups(); });
         connect(dock, &QDockWidget::dockLocationChanged, this, &NavigationPanels::layoutEdited);
@@ -125,10 +144,7 @@ void NavigationPanels::syncGroups()
     QScopedValueRollback guard(m_changing, true);
     for (int i = 0; i < Count; ++i) {
         auto& g = m_groups[i];
-        const auto title = groupTitle(i);
-        g.handle->setText(title);
-        g.handle->setAccessibleName(title);
-        g.dock->setWindowTitle(title);
+        g.dock->setWindowTitle(groupTitle(i));
     }
     for (int i = 0; i < Count; ++i) {
         const int group = groupOf(Panel(i));
@@ -241,9 +257,8 @@ void NavigationPanels::reposition(QDockWidget* dock, QPoint pos, QSize size)
     if (screen) {
         const QRect work = screen->availableGeometry();
         size = size.boundedTo(work.size());
-        // The drag handle is at the leading end of the title. Keep it reachable
-        // even at mixed-DPI screen boundaries or when the last monitor was removed.
-        pos.setX(std::clamp(pos.x(), work.left(), std::max(work.left(), work.right() - std::min(120, size.width()))));
+        // Keep both ends of the header reachable when a saved monitor disappears.
+        pos.setX(std::clamp(pos.x(), work.left(), std::max(work.left(), work.right() - size.width() + 1)));
         pos.setY(std::clamp(pos.y(), work.top(), std::max(work.top(), work.bottom() - 35)));
     }
     dock->resize(size);

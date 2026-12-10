@@ -8,6 +8,9 @@ Developed through human and AI collaboration. Some AI-assisted material has not 
 
 ## English (en)
 
+0.3.30 puts the navigation tabs and window controls in one row. Drag a tab to
+move a single panel, or use the space beside the tabs to move the whole group.
+
 0.3.29 shows a drop preview before merging navigation panels into tabs.
 Drag the side of the Favorites toolbar to resize its buttons and icons, or
 set a separate size for each orientation in Settings.
@@ -278,6 +281,8 @@ Original code is GPL-3.0-only; original explanatory documentation is CC BY-SA 4.
 
 ## Traditional Chinese (zh-TC)
 
+0.3.30 將導覽分頁移到頂列，與視窗按鈕共用一列。拖分頁可移動單一欄目，拖旁邊空白處可移動整組。
+
 0.3.29 拖動導覽面板合併為分頁時會預覽放開後的結果。拖動收藏工具列邊緣或在設定中調整尺寸，圖示會一起縮放。書籤未指定縮放時預設為「適合頁面」。
 
 0.3.28 引入書籤縮放選項，支援沿用目前倍率、自訂百分比、適合頁面、適合寬度及適合高度。
@@ -378,6 +383,8 @@ Unicode 原文仍可編輯; 不打包字型, 缺字型時編輯覆蓋層可能�
 完整便攜包以 `Start-ProperNotes.cmd` 啟動, 不需要 WebView2、Node.js 或本機 Qt SDK. 依賴下載及構建只在 GitHub 託管流程執行, 普通啟動不構建或安裝. 實際編譯及驗收範圍見包內紀錄; 構建流程不啟動應用或測試. 原創程式 GPL-3.0-only, 原創說明 CC BY-SA 4.0, 第三方保留原條款.
 
 ## Simplified Chinese (zh-SC)
+
+0.3.30 将导航标签移到顶栏，与窗口按钮共用一行。拖标签可移动单个栏目，拖旁边空白处可移动整组。
 
 0.3.29 拖动导航面板合并为标签时会预览松开后的结果。拖动收藏工具栏边缘或在设置中调整尺寸，图标会一起缩放。书签未指定缩放时默认为「适合页面」。
 

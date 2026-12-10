@@ -58,6 +58,7 @@ QToolButton* createPanelMergeButton(NavigationPanels* host,
     button->setToolTip(QStringLiteral("合并为标签或移至独立悬浮窗口"));
     button->setAutoRaise(true);
     button->setMinimumSize(36, 32);
+    button->setStyleSheet(QStringLiteral("QToolButton{padding:0;} QToolButton::menu-indicator{width:0;height:0;image:none;}"));
     button->setPopupMode(QToolButton::InstantPopup);
     auto* menu = new QMenu(button);
     button->setMenu(menu);
