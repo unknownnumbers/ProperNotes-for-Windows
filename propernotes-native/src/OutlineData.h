@@ -22,8 +22,13 @@ struct OutlineViewport {
 };
 
 struct OutlineDestination {
+    // The page-bounding variants remain distinct from ordinary /Fit. Some
+    // early ProperNotes versions used the latter for a page-only bookmark.
+    enum class Kind { XYZ, Fit, FitH, FitV, FitR, FitB, FitBH, FitBV };
     std::optional<qreal> left, top, zoom;
     std::optional<OutlineViewport> viewport;
+    Kind kind = Kind::XYZ;
+    std::optional<qreal> right, bottom;
     bool operator==(const OutlineDestination&) const = default;
 };
 
@@ -49,11 +54,17 @@ inline bool OutlineEntry::operator==(const OutlineEntry& other) const
 inline bool equivalentDestination(const std::optional<OutlineDestination>& a,
                                   const std::optional<OutlineDestination>& b)
 {
-    if (!a || !b) return bool(a) == bool(b);
+    if (!a || !b) {
+        // New entries passed to the outline writer without an explicit view
+        // are serialized as the standard page-wide /Fit destination.
+        const auto& present = a ? a : b;
+        return !present || present->kind == OutlineDestination::Kind::Fit;
+    }
     const auto same = [](const std::optional<qreal>& x, const std::optional<qreal>& y) {
         return x && y ? std::abs(*x - *y) <= 0.0000051 : bool(x) == bool(y);
     };
-    if (!same(a->left, b->left) || !same(a->top, b->top) || !same(a->zoom, b->zoom)) return false;
+    if (a->kind != b->kind || !same(a->left, b->left) || !same(a->top, b->top) ||
+        !same(a->right, b->right) || !same(a->bottom, b->bottom) || !same(a->zoom, b->zoom)) return false;
     const auto& x = a->viewport;
     const auto& y = b->viewport;
     if (!x || !y) return bool(x) == bool(y);

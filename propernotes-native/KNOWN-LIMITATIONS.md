@@ -8,6 +8,15 @@ Simplified Chinese (zh-SC): 此版是聚焦 Qt/PDF4QT 手写闭环的原型, 使
 
 ## Outline and paper pages
 
+Imported outline destinations that request a content bounding box (`FitB`,
+`FitBH` or `FitBV`) use the displayed crop box as an approximation. The
+result may include blank margins. Fixed percentages and explicit region
+zooms use the reader's manual zoom range of 25–400%.
+
+匯入書籤若要求適合內容邊界（`FitB`、`FitBH`、`FitBV`），目前依頁面裁切範圍估算，可能包含白邊。固定倍率與指定矩形的縮放沿用閱讀器的 25%–400% 手動範圍。
+
+导入书签若要求适合内容边界（`FitB`、`FitBH`、`FitBV`），目前按页面裁切范围估算，可能包含白边。固定倍率与指定矩形的缩放沿用阅读器的 25%–400% 手动范围。
+
 Paper styles are drawn below the original page contents. Opaque fills and
 scanned page images can cover them. The Blank option clears the style created
 by ProperNotes. Inserting blank pages is limited to PDFs whose page references

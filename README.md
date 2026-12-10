@@ -8,6 +8,8 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
+0.3.28 lets you choose the zoom for bookmarks that omit it. 原生 0.3.28 可設定書籤未指定縮放時使用的倍率或適應方式。原生 0.3.28 可以设置书签未指定缩放时使用的倍率或适应方式。
+
 0.3.27 adds clickable edit and view histories, position-aware PDF bookmarks, resizable page previews and three dockable navigation panels.
 
 原生 0.3.27 支援點選歷史條目、記住視角的 PDF 目錄書籤、隨欄寬調整的縮圖，以及可浮動或組合的目錄、頁面與批注面板。

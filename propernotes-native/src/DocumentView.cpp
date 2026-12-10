@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "DocumentView.h"
+#include "AppPreferences.h"
 
 #include <QApplication>
 #include <QEvent>
@@ -81,6 +82,7 @@ void DocumentView::setDocument(const QVector<PageGeometry>& pages, const QMap<in
 
 void DocumentView::clearDocument()
 {
+    m_bookmarkPlacement.reset();
     finishGesture();
     clearPendingObjectSelection();
     invalidateRequest();
@@ -216,6 +218,7 @@ void DocumentView::showSearchResult(int page, const QVector<TextMarkupQuad>& qua
 {
     if (page < 0 || page >= m_pages.size())
         return;
+    m_bookmarkPlacement.reset();
     clearSearchResult();
     if (quads.isEmpty()) {
         goToPage(page);
@@ -263,10 +266,15 @@ void DocumentView::setOffset(const QPointF& value)
 
 qreal DocumentView::fittedZoom() const
 {
-    if (m_currentPage < 0 || m_currentPage >= m_pages.size())
+    return fittedZoomFor(m_currentPage, m_zoomMode, isFacing());
+}
+
+qreal DocumentView::fittedZoomFor(int target, ZoomMode mode, bool facing) const
+{
+    if (target < 0 || target >= m_pages.size())
         return 1;
-    const int first = isFacing() ? (m_currentPage / 2) * 2 : m_currentPage;
-    const int last = isFacing() ? std::min(first + 1, int(m_pages.size()) - 1) : first;
+    const int first = facing ? (target / 2) * 2 : target;
+    const int last = facing ? std::min(first + 1, int(m_pages.size()) - 1) : first;
     qreal width = 0;
     qreal height = 0;
     for (int page = first; page <= last; ++page) {
@@ -278,8 +286,8 @@ qreal DocumentView::fittedZoom() const
     const qreal overhead = (last - first + 1) * InkCanvas::PageMargin * 2 + (last - first) * Gap + Gap * 2;
     const qreal fitWidth = std::max(qreal(1), viewport()->width() - overhead) / width;
     const qreal fitHeight = std::max(qreal(1), viewport()->height() - InkCanvas::PageMargin * 2 - Gap * 2) / height;
-    return boundedFitZoom(m_zoomMode == ZoomMode::FitHeight ? fitHeight
-        : m_zoomMode == ZoomMode::FitPage ? std::min(fitWidth, fitHeight) : fitWidth);
+    return boundedFitZoom(mode == ZoomMode::FitHeight ? fitHeight
+        : mode == ZoomMode::FitPage ? std::min(fitWidth, fitHeight) : fitWidth);
 }
 
 void DocumentView::rebuildLayout()
@@ -404,43 +412,87 @@ std::optional<OutlineDestination> DocumentView::captureOutlineDestination(int pa
                               OutlineViewport{fraction, m_zoom, int(m_layout), int(m_zoomMode)}};
 }
 
-void DocumentView::followOutline(const OutlineEntry& entry)
+void DocumentView::followOutline(const OutlineEntry& entry, const BookmarkZoomPreferences& preferences)
 {
     if (entry.page < 0 || entry.page >= m_pages.size()) return;
-    if (!entry.destination) {
-        goToPage(entry.page);
-        return;
-    }
-    const auto& target = *entry.destination;
-    ViewState state;
-    state.valid = true;
-    state.page = entry.page;
-    state.layout = m_layout;
-    state.zoomMode = m_zoomMode;
-    state.zoom = m_zoom;
-    state.viewportAnchor = {};
+    using Kind = OutlineDestination::Kind;
     const auto& geometry = m_pages.at(entry.page);
     const QRectF crop = geometry.pdfRect.normalized();
-    QPointF point = geometry.pdfToDisplay.inverted().map(QPointF());
-    if (target.viewport) {
+    const auto toPdf = geometry.pdfToDisplay.inverted();
+    // Page-only links start at the top of the target, like ordinary page navigation.
+    ViewState state{entry.page, toPdf.map(QPointF(geometry.displaySize.width() / 2, 0)),
+                    {0.5, 0.03}, m_zoom, m_layout, m_zoomMode, true};
+    const OutlineDestination target = entry.destination.value_or(OutlineDestination{});
+    if (target.viewport && target.left && target.top) {
+        state.pdfAnchor = {*target.left, *target.top};
         state.viewportAnchor = target.viewport->anchor;
         state.layout = static_cast<LayoutMode>(target.viewport->layout);
         state.zoomMode = static_cast<ZoomMode>(target.viewport->zoomMode);
         state.zoom = target.viewport->zoom;
     } else {
-        // PDF XYZ nulls retain the current coordinate or magnification.
-        if (!target.left || !target.top) {
-            if (const auto current = captureOutlineDestination(m_currentPage))
-                point = QPointF(*current->left, *current->top);
+        const bool explicitScale = target.zoom && *target.zoom > 0;
+        const bool useFallback = !entry.destination || (target.kind == Kind::XYZ && !explicitScale) ||
+                                 (target.kind == Kind::Fit && preferences.includeFitPage);
+        if (useFallback && preferences.useDefault) {
+            switch (preferences.mode) {
+            case BookmarkZoomMode::FitWidth: state.zoomMode = ZoomMode::FitWidth; break;
+            case BookmarkZoomMode::FitPage: state.zoomMode = ZoomMode::FitPage; break;
+            case BookmarkZoomMode::FitHeight: state.zoomMode = ZoomMode::FitHeight; break;
+            case BookmarkZoomMode::Percentage: state.zoomMode = ZoomMode::Free; break;
+            }
+            state.zoom = state.zoomMode == ZoomMode::Free ? preferences.percent / 100.0
+                : fittedZoomFor(entry.page, state.zoomMode, isFacing());
         }
-        if (target.zoom && *target.zoom > 0) {
-            state.zoomMode = ZoomMode::Free;
-            state.zoom = *target.zoom;
+        const auto currentCoordinate = [this](bool horizontal, qreal fallback) {
+            const auto current = captureOutlineDestination(m_currentPage);
+            if (!current) return fallback;
+            return (horizontal ? current->left : current->top).value_or(fallback);
+        };
+        if (entry.destination && target.kind == Kind::XYZ) {
+            if (explicitScale) {
+                state.zoomMode = ZoomMode::Free;
+                state.zoom = *target.zoom;
+            }
+            // A null XYZ axis retains the previous visible coordinate in PDF space.
+            const QPointF origin = toPdf.map(QPointF());
+            state.pdfAnchor = {target.left ? *target.left : currentCoordinate(true, origin.x()),
+                               target.top ? *target.top : currentCoordinate(false, origin.y())};
+            state.viewportAnchor = {};
+        } else if (!useFallback) {
+            // PDF fits describe this page, including in facing-page layouts.
+            // Without artwork bounds, the B variants fit the visible crop box.
+            const bool swapped = !qFuzzyIsNull(geometry.pdfToDisplay.m12());
+            if (target.kind == Kind::Fit || target.kind == Kind::FitB) {
+                state.zoomMode = ZoomMode::FitPage;
+                state.pdfAnchor = crop.center();
+                state.viewportAnchor = {0.5, 0.5};
+            } else if (target.kind == Kind::FitH || target.kind == Kind::FitBH) {
+                state.zoomMode = ZoomMode::FitWidth;
+                state.pdfAnchor = crop.center();
+                state.pdfAnchor.setY(target.top ? *target.top : currentCoordinate(false, toPdf.map(QPointF()).y()));
+                state.viewportAnchor = swapped ? QPointF(0, 0.5) : QPointF(0.5, 0);
+            } else if (target.kind == Kind::FitV || target.kind == Kind::FitBV) {
+                state.zoomMode = ZoomMode::FitHeight;
+                state.pdfAnchor = crop.center();
+                state.pdfAnchor.setX(target.left ? *target.left : currentCoordinate(true, toPdf.map(QPointF()).x()));
+                state.viewportAnchor = swapped ? QPointF(0.5, 0) : QPointF(0, 0.5);
+            } else if (target.kind == Kind::FitR && target.left && target.top && target.right && target.bottom) {
+                const QRectF rectangle(QPointF(*target.left, *target.bottom), QPointF(*target.right, *target.top));
+                const QRectF visible = rectangle.intersected(crop);
+                const QRectF display = geometry.pdfToDisplay.mapRect(visible);
+                if (rectangle.isValid() && !display.isEmpty()) {
+                    state.zoomMode = ZoomMode::Free;
+                    state.zoom = std::min(viewport()->width() / display.width(), viewport()->height() / display.height());
+                    state.pdfAnchor = visible.center();
+                    state.viewportAnchor = {0.5, 0.5};
+                }
+            }
+            if (target.kind != Kind::FitR) state.zoom = fittedZoomFor(entry.page, state.zoomMode, false);
         }
     }
-    state.pdfAnchor = {std::clamp(target.left.value_or(point.x()), crop.left(), crop.right()),
-                       std::clamp(target.top.value_or(point.y()), crop.top(), crop.bottom())};
-    restoreViewState(state);
+    state.pdfAnchor.setX(std::clamp(state.pdfAnchor.x(), crop.left(), crop.right()));
+    state.pdfAnchor.setY(std::clamp(state.pdfAnchor.y(), crop.top(), crop.bottom()));
+    applyViewState(state, true);
 }
 
 QPointF DocumentView::visiblePageCenterPdf(int page) const
@@ -470,16 +522,23 @@ void DocumentView::restoreAnchor(const ViewState& state)
 
 void DocumentView::restoreViewState(const ViewState& state)
 {
+    applyViewState(state, false);
+}
+
+void DocumentView::applyViewState(const ViewState& state, bool fromBookmark)
+{
     if (!state.valid || state.page < 0 || state.page >= m_pages.size() || !std::isfinite(state.zoom)
         || !std::isfinite(state.pdfAnchor.x()) || !std::isfinite(state.pdfAnchor.y())
         || !std::isfinite(state.viewportAnchor.x()) || !std::isfinite(state.viewportAnchor.y()))
         return;
+    m_bookmarkPlacement.reset();
     QScopedValueRollback<bool> adjusting(m_adjusting, true);
     finishGesture();
     m_currentPage = state.page;
     m_layout = state.layout;
     m_zoomMode = state.zoomMode;
     m_zoom = state.zoomMode == ZoomMode::Free ? boundedZoom(state.zoom) : boundedFitZoom(state.zoom);
+    if (fromBookmark) m_bookmarkPlacement = BookmarkPlacement{state, size()};
     rebuildLayout();
     restoreAnchor(state);
     refreshVisible();
@@ -491,6 +550,7 @@ void DocumentView::setLayoutMode(LayoutMode mode)
 {
     if (m_layout == mode)
         return;
+    m_bookmarkPlacement.reset();
     QScopedValueRollback<bool> adjusting(m_adjusting, true);
     finishGesture();
     const ViewState anchor = captureViewState();
@@ -505,6 +565,7 @@ void DocumentView::setLayoutMode(LayoutMode mode)
 
 void DocumentView::setZoomMode(ZoomMode mode)
 {
+    m_bookmarkPlacement.reset();
     QScopedValueRollback<bool> adjusting(m_adjusting, true);
     finishGesture();
     const ViewState anchor = captureViewState();
@@ -526,6 +587,7 @@ void DocumentView::setZoom(qreal zoom, const QPointF& viewportAnchor)
     // into a jump in the opposite direction to 25 percent.
     if (m_zoom < 0.25 && zoom < m_zoom)
         return;
+    m_bookmarkPlacement.reset();
     QScopedValueRollback<bool> adjusting(m_adjusting, true);
     finishGesture();
     const QPointF point = viewportAnchor.x() < 0 || viewportAnchor.y() < 0
@@ -547,6 +609,7 @@ void DocumentView::goToPage(int page)
 {
     if (page < 0 || page >= m_pages.size())
         return;
+    m_bookmarkPlacement.reset();
     QScopedValueRollback<bool> adjusting(m_adjusting, true);
     finishGesture();
     m_currentPage = page;
@@ -955,25 +1018,31 @@ bool DocumentView::event(QEvent* event)
 
 void DocumentView::resizeEvent(QResizeEvent* event)
 {
+    const auto bookmark = m_bookmarkPlacement;
     QScopedValueRollback<bool> adjusting(m_adjusting, true);
     if (!m_rebuilding && hasActiveGesture())
         finishGesture();
-    const ViewState anchor = captureViewState();
+    const ViewState anchor = bookmark ? bookmark->target : captureViewState();
     QAbstractScrollArea::resizeEvent(event);
     if (m_rebuilding)
         return;
-    if (m_zoomMode != ZoomMode::Free)
+    const bool scrollBarResize = bookmark && bookmark->readerSize == size();
+    if (!scrollBarResize && m_zoomMode != ZoomMode::Free)
         m_zoom = fittedZoom();
     rebuildLayout();
     restoreAnchor(anchor);
     refreshVisible();
-    publishState(QStringLiteral("resize"));
+    if (!scrollBarResize) {
+        m_bookmarkPlacement.reset();
+        publishState(QStringLiteral("resize"));
+    }
 }
 
 void DocumentView::scrollContentsBy(int, int)
 {
     if (m_rebuilding)
         return;
+    if (!m_adjusting) m_bookmarkPlacement.reset();
     refreshVisible();
     publishState(QStringLiteral("scroll"));
 }

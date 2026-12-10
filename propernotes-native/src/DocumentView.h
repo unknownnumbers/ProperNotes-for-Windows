@@ -11,6 +11,8 @@
 
 namespace propernotes {
 
+struct BookmarkZoomPreferences;
+
 // Geometry is metadata supplied by the worker. No PdfDocument crosses into this widget.
 struct PageGeometry {
     QRectF pdfRect;
@@ -56,7 +58,7 @@ public:
     int pageCount() const { return int(m_pages.size()); }
     void goToPage(int page);
     std::optional<OutlineDestination> captureOutlineDestination(int page) const;
-    void followOutline(const OutlineEntry& entry);
+    void followOutline(const OutlineEntry& entry, const BookmarkZoomPreferences& preferences);
     ViewState captureViewState() const;
     void restoreViewState(const ViewState& state);
     void setRenderingSuspended(bool suspended);
@@ -146,15 +148,21 @@ private:
     void trimTextCache();
     void publishState(const QString& reason);
     void restoreAnchor(const ViewState& state);
+    void applyViewState(const ViewState& state, bool fromBookmark);
     ViewState captureAt(const QPointF& viewportPoint) const;
     QPointF offset() const;
     void setOffset(const QPointF& value);
     qreal fittedZoom() const;
+    qreal fittedZoomFor(int page, ZoomMode mode, bool facing) const;
     qreal rasterScaleFor(int page) const;
     int pageAt(const QPointF& contentPoint) const;
     bool isFacing() const;
     bool isContinuous() const;
 
+    // Qt can resize just the viewport after laying out the scroll bars for a
+    // new page. Keep a bookmark's anchor and scale through that correction.
+    struct BookmarkPlacement { ViewState target; QSize readerSize; };
+    std::optional<BookmarkPlacement> m_bookmarkPlacement;
     QVector<PageGeometry> m_pages;
     QVector<QRectF> m_pagePositions;
     QVector<Row> m_rows;

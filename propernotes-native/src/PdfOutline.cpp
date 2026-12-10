@@ -99,10 +99,36 @@ int targetPage(const pdf::PDFDocument& document, const PageIndices& pages, const
     if (!destination.isValid() || destination.isNamedDestination()) return -1;
     const auto found = pages.find(destination.getPageReference());
     if (found == pages.end()) return -1;
-    if (destination.getDestinationType() == pdf::DestinationType::XYZ) {
-        position = OutlineDestination{finiteNumber(destination.getLeft()), finiteNumber(destination.getTop()),
-                                      finiteNumber(destination.getZoom()), readViewport(document, item, destination)};
+    using Type = pdf::DestinationType;
+    using Kind = OutlineDestination::Kind;
+    OutlineDestination target;
+    switch (destination.getDestinationType()) {
+    case Type::XYZ:
+        target.left = finiteNumber(destination.getLeft());
+        target.top = finiteNumber(destination.getTop());
+        target.zoom = finiteNumber(destination.getZoom());
+        target.viewport = readViewport(document, item, destination);
+        break;
+    case Type::Fit: target.kind = Kind::Fit; break;
+    case Type::FitB: target.kind = Kind::FitB; break;
+    case Type::FitH: case Type::FitBH:
+        target.kind = destination.getDestinationType() == Type::FitH ? Kind::FitH : Kind::FitBH;
+        target.top = finiteNumber(destination.getTop());
+        break;
+    case Type::FitV: case Type::FitBV:
+        target.kind = destination.getDestinationType() == Type::FitV ? Kind::FitV : Kind::FitBV;
+        target.left = finiteNumber(destination.getLeft());
+        break;
+    case Type::FitR:
+        target.kind = Kind::FitR;
+        target.left = finiteNumber(destination.getLeft());
+        target.top = finiteNumber(destination.getTop());
+        target.right = finiteNumber(destination.getRight());
+        target.bottom = finiteNumber(destination.getBottom());
+        break;
+    default: return -1;
     }
+    position = target;
     return found->second;
 }
 
@@ -181,7 +207,7 @@ void validateTree(const OutlineTree& tree, const ParsedOutline& source, int page
             if (item.page < 0 || item.page >= pageCount) outlineError();
             if (item.destination) {
                 const auto& target = *item.destination;
-                if (!target.left || !target.top || !target.zoom || !target.viewport ||
+                if (target.kind != OutlineDestination::Kind::XYZ || !target.left || !target.top || !target.zoom || !target.viewport ||
                     !std::isfinite(*target.left) || !std::isfinite(*target.top) ||
                     !std::isfinite(*target.zoom) || *target.zoom <= 0 || *target.zoom > 4) outlineError();
                 const auto& view = *target.viewport;

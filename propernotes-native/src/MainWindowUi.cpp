@@ -319,7 +319,7 @@ void MainWindow::buildUi() {
     m_navigationHost = new NavigationPanels(m_outlinePane, m_pages, m_annotationList, central);
     connect(m_outlinePane, &OutlinePane::addRequested, this, &MainWindow::addOutlineEntry);
     connect(m_outlinePane, &OutlinePane::entryActivated, this, [this](const OutlineEntry& entry) {
-        if (!m_fileBusy && !m_closingAll) m_view->followOutline(entry);
+        if (!m_fileBusy && !m_closingAll) m_view->followOutline(entry, m_preferences.bookmarkZoom);
     });
     connect(m_outlinePane, &OutlinePane::outlineEdited, this, &MainWindow::editOutline);
     connect(m_pages, &QListWidget::customContextMenuRequested, this, &MainWindow::showPageActions);

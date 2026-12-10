@@ -30,6 +30,16 @@ Right-click an entry to rename or remove it. Drag above or below
 an entry to change order, onto it to make a child, or onto empty space to move
 it to the top level.
 
+Under Settings → Reading and Session → Outline Bookmarks, choose what happens
+when a bookmark omits zoom. By default, following it at 150% keeps the page at
+150%. You can instead choose a fixed percentage (25–400%), Fit Page, Fit Width
+or Fit Height. A bookmark with a saved ProperNotes view restores that view.
+
+Some older ProperNotes bookmarks contain the standard PDF Fit Page instruction
+(`/Fit`). By default they fit the destination page. To use your chosen rule
+for these bookmarks, enable the option to include Fit Page bookmarks. The
+option applies to plain `/Fit` bookmarks from other PDF editors as well.
+
 Right-click a page thumbnail to insert before or after it, change its paper
 style, or delete it. Widen the Pages panel to enlarge its thumbnails. Each
 thumbnail has a small numeric label. In the panel and the full-screen overview,
@@ -368,6 +378,10 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 在想記住的位置新增目錄標題，點擊項目即可恢復頁內位置、縮放與佈局。儲存 PDF 後重開仍可跳轉，其他 PDF 閱讀器可讀取標準 XYZ 目的地。舊版僅記錄頁碼的目錄項仍指向原頁面。右鍵可重新命名或刪除。拖曳到項目上方或下方調序，拖至項目上成為子項，拖到空白處移至最上層。
 
+在「設定 → 閱讀與會話 → 目錄書籤」可設定書籤未指定縮放時的行為。預設沿用目前倍率，例如閱讀時為 150%，跳轉後仍為 150%。也可指定 25–400% 的固定倍率，或選擇適合頁面、適合寬度、適合高度。帶有 ProperNotes 已存視角的書籤會恢復該視角。
+
+早期 ProperNotes 產生的部分書籤使用 PDF 標準的適合頁面指令（`/Fit`），預設會顯示完整頁面。勾選同樣對「適合頁面」書籤使用此規則後，這些書籤也會採用選定的縮放方式。其他 PDF 編輯器產生的普通 `/Fit` 書籤同樣適用。
+
 頁面縮圖隨面板寬度調整，縮圖下方以小數字標頁碼。右鍵縮圖可在前後插頁、改紙張或刪頁。在面板或全螢幕預覽捲到最後一張縮圖下方，可按「＋」加頁。快速插頁採用「設定 → 閱讀與會話 → 插入空白頁的預設紙張」。可用 Ctrl+Z／Ctrl+Y 復原或重做目錄、頁面與批注修改，再儲存到 PDF。
 
 在收藏列右鍵點擊「選取／移動」，或點選它的「⋯」，可切換矩形與套索。沿批注畫一圈，圈內或碰到圈邊的批注會被選取。
@@ -500,6 +514,10 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 左侧各有「目录」「页面」「批注」图标，三个面板默认合成一组标签。将面板拖出可以悬浮，拖到另一面板中央可以合为标签，靠近它的上沿或下沿松开可以上下排列。悬浮面板可用右上角的关闭按钮收起，再从左侧图标打开。
 
 在想记住的位置添加目录标题，点击条目即可恢复页内位置、缩放和布局。保存 PDF 后重开仍可跳转，其他 PDF 阅读器可读取标准 XYZ 目标。旧版只记录页码的目录项仍指向原页面。右键可重命名或删除。拖到条目上方或下方可调整顺序，拖到条目上成为子项，拖到空白区域移到顶层。
+
+在「设置 → 阅读与会话 → 目录书签」可以设置书签未指定缩放时的行为。默认保持当前倍率，例如阅读时为 150%，跳转后仍是 150%。也可以指定 25–400% 的固定倍率，或选择适合页面、适合宽度、适合高度。带有 ProperNotes 已存视角的书签会恢复该视角。
+
+早期 ProperNotes 创建的部分书签使用 PDF 标准的适合页面指令（`/Fit`），默认会显示完整页面。勾选「也对“适合页面”书签使用此规则」后，这些书签也会采用选定的缩放方式。其他 PDF 编辑器创建的普通 `/Fit` 书签同样适用。
 
 页面缩略图随面板宽度调整，缩略图下方用小数字标页码。右键缩略图可在前后插页、修改纸张样式或删除。在面板或全屏预览滚到最后一张缩略图下方，可点「＋」加页。快捷插页使用「设置 → 阅读与会话 → 插入空白页的默认纸张」，尺寸沿用相邻页，超出支持范围时使用 A4。用 Ctrl+Z／Ctrl+Y 撤销或重做目录、页面和批注修改，保存后写入 PDF。
 

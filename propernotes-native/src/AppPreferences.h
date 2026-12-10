@@ -19,6 +19,17 @@ inline constexpr int MinHistoryLimit = 0;
 inline constexpr int MaxHistoryLimit = 1000;
 inline constexpr int DefaultEditHistoryLimit = 100;
 inline constexpr int DefaultViewHistoryLimit = 50;
+inline constexpr int MinBookmarkZoomPercent = 25;
+inline constexpr int MaxBookmarkZoomPercent = 400;
+
+enum class BookmarkZoomMode { Percentage = 0, FitPage = 1, FitWidth = 2, FitHeight = 3 };
+
+struct BookmarkZoomPreferences {
+    bool useDefault = false;
+    BookmarkZoomMode mode = BookmarkZoomMode::Percentage;
+    int percent = 100;
+    bool includeFitPage = false;
+};
 
 struct AppPreferenceValues {
     QString theme = QStringLiteral("system");
@@ -32,6 +43,7 @@ struct AppPreferenceValues {
     int zoomControlsHideDelayMs = DefaultControlsHideDelayMs;
     int editHistoryLimit = DefaultEditHistoryLimit;
     int viewHistoryLimit = DefaultViewHistoryLimit;
+    BookmarkZoomPreferences bookmarkZoom;
     QColor penColor = QColor(QStringLiteral("#202833"));
     qreal penWidthPt = 2.5;
     ToolPreferences tools;

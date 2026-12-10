@@ -24,7 +24,7 @@ namespace {
 constexpr qint64 MaximumSettingsBytes = 256 * 1024;
 constexpr int MaximumRoots = 32;
 constexpr int FullProfileSchemaVersion = 18;
-constexpr int SettingsSchemaVersion = 20;
+constexpr int SettingsSchemaVersion = 21;
 constexpr qsizetype MaximumNavigationLayoutBytes = 16 * 1024;
 constexpr int MaximumSeedSources = 64;
 
@@ -111,6 +111,11 @@ QJsonObject generalPreferencesJson(const AppPreferenceValues& values)
                                          {QStringLiteral("viewHistoryMs"), values.viewHistoryHideDelayMs},
                                          {QStringLiteral("editHistoryMs"), values.editHistoryHideDelayMs},
                                          {QStringLiteral("zoomMs"), values.zoomControlsHideDelayMs}};
+    const auto& zoom = values.bookmarkZoom;
+    const QJsonObject bookmarkZoom{{QStringLiteral("useDefault"), zoom.useDefault},
+                                   {QStringLiteral("mode"), int(zoom.mode)},
+                                   {QStringLiteral("percent"), zoom.percent},
+                                   {QStringLiteral("includeFitPage"), zoom.includeFitPage}};
     return {{QStringLiteral("theme"), values.theme}, {QStringLiteral("sidebarVisible"), values.sidebarVisible},
             {QStringLiteral("sidebarWidth"), values.sidebarWidth},
             {QStringLiteral("navigationLayout"), QString::fromLatin1(values.navigationLayout.toBase64())},
@@ -121,6 +126,7 @@ QJsonObject generalPreferencesJson(const AppPreferenceValues& values)
             {QStringLiteral("defaultPaperStyle"), int(values.defaultPaperStyle)},
             {QStringLiteral("editHistoryLimit"), values.editHistoryLimit},
             {QStringLiteral("viewHistoryLimit"), values.viewHistoryLimit},
+            {QStringLiteral("bookmarkZoom"), bookmarkZoom},
             {QStringLiteral("controlsHideDelay"), controlsHideDelay}};
 }
 
@@ -203,6 +209,10 @@ bool AppPreferences::validate(const AppPreferenceValues& value, QString* error)
         if (limit < MinHistoryLimit || limit > MaxHistoryLimit)
             return fail(error, QStringLiteral("历史记录数量须在 %1 到 %2 之间。").arg(MinHistoryLimit).arg(MaxHistoryLimit));
     }
+    const auto& zoom = value.bookmarkZoom;
+    if (zoom.mode < BookmarkZoomMode::Percentage || zoom.mode > BookmarkZoomMode::FitHeight ||
+        zoom.percent < MinBookmarkZoomPercent || zoom.percent > MaxBookmarkZoomPercent)
+        return fail(error, QStringLiteral("目录书签的默认缩放无效。"));
     for (const int delay : {value.controlsHideDelayMs, value.viewHistoryHideDelayMs,
                             value.editHistoryHideDelayMs, value.zoomControlsHideDelayMs}) {
         if (delay < MinControlsHideDelayMs || delay > MaxControlsHideDelayMs || delay % ControlsHideDelayStepMs != 0)
@@ -296,6 +306,7 @@ bool AppPreferences::parseValues(const QByteArray& bytes, AppPreferenceValues& v
     QStringList rootKeys{QStringLiteral("schemaVersion"), QStringLiteral("theme"), QStringLiteral("sidebarVisible"), QStringLiteral("sidebarWidth"),
                         QStringLiteral("penColor"), QStringLiteral("penWidthPt"), QStringLiteral("backup")};
     const int schemaVersion = root.value(QStringLiteral("schemaVersion")).toInt();
+    if (schemaVersion >= 21) rootKeys.append(QStringLiteral("bookmarkZoom"));
     if (schemaVersion >= 20) rootKeys.append(QStringLiteral("navigationLayout"));
     if (schemaVersion >= 2) rootKeys.append(QStringLiteral("tools"));
     if (schemaVersion >= 3) { rootKeys.append(QStringLiteral("favorites")); rootKeys.append(QStringLiteral("favoritesBar")); }
@@ -320,6 +331,19 @@ bool AppPreferences::parseValues(const QByteArray& bytes, AppPreferenceValues& v
         !backup.value(QStringLiteral("directory")).isString() || !backup.value(QStringLiteral("knownDirectories")).isArray())
         return fail(error, QStringLiteral("设置字段类型或范围无效；未覆盖原文件。"));
     AppPreferenceValues candidate;
+    if (schemaVersion >= 21) {
+        const auto zoom = root.value(QStringLiteral("bookmarkZoom")).toObject();
+        const auto useDefault = zoom.value(QStringLiteral("useDefault"));
+        const auto mode = zoom.value(QStringLiteral("mode"));
+        const auto percent = zoom.value(QStringLiteral("percent"));
+        const auto includeFitPage = zoom.value(QStringLiteral("includeFitPage"));
+        if (!exactKeys(zoom, {QStringLiteral("useDefault"), QStringLiteral("mode"), QStringLiteral("percent"),
+                              QStringLiteral("includeFitPage")}) || !useDefault.isBool() || !includeFitPage.isBool() ||
+            !integer(mode, int(BookmarkZoomMode::Percentage), int(BookmarkZoomMode::FitHeight)) ||
+            !integer(percent, MinBookmarkZoomPercent, MaxBookmarkZoomPercent))
+            return fail(error, QStringLiteral("目录书签的缩放设置无效，原设置文件保留。"));
+        candidate.bookmarkZoom = {useDefault.toBool(), BookmarkZoomMode(mode.toInt()), percent.toInt(), includeFitPage.toBool()};
+    }
     if (schemaVersion >= 20) {
         const auto layout = root.value(QStringLiteral("navigationLayout"));
         const auto encoded = layout.toString().toLatin1();

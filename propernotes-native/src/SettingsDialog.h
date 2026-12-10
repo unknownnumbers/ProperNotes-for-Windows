@@ -72,6 +72,10 @@ private:
     QComboBox* m_favoritesOrientation = nullptr;
     QComboBox* m_layoutMode = nullptr;
     QComboBox* m_defaultPaperStyle = nullptr;
+    QComboBox* m_bookmarkZoomPolicy = nullptr;
+    QComboBox* m_bookmarkZoomMode = nullptr;
+    QSpinBox* m_bookmarkZoomPercent = nullptr;
+    QCheckBox* m_bookmarkIncludeFitPage = nullptr;
     QSpinBox* m_editHistoryLimit = nullptr;
     QSpinBox* m_viewHistoryLimit = nullptr;
     QSpinBox* m_thumbnailSize = nullptr;

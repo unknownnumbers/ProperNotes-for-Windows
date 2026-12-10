@@ -174,6 +174,48 @@ SettingsDialog::SettingsDialog(const AppPreferenceValues& value, const QString& 
     readingForm->addRow(QStringLiteral("展开页面的预览尺寸"), m_thumbnailSize);
     reading->setEnabled(preferencesWritable);
     readingPage->addWidget(reading);
+    auto* bookmarks = new QGroupBox(QStringLiteral("目录书签"));
+    auto* bookmarkForm = new QFormLayout(bookmarks);
+    m_bookmarkZoomPolicy = new QComboBox;
+    m_bookmarkZoomPolicy->setAccessibleName(QStringLiteral("书签未指定缩放时"));
+    m_bookmarkZoomPolicy->addItem(QStringLiteral("保持当前缩放"), false);
+    m_bookmarkZoomPolicy->addItem(QStringLiteral("使用默认缩放"), true);
+    m_bookmarkZoomPolicy->setCurrentIndex(m_bookmarkZoomPolicy->findData(value.bookmarkZoom.useDefault));
+    bookmarkForm->addRow(m_bookmarkZoomPolicy->accessibleName(), m_bookmarkZoomPolicy);
+    m_bookmarkZoomMode = new QComboBox;
+    m_bookmarkZoomMode->setAccessibleName(QStringLiteral("书签默认缩放方式"));
+    m_bookmarkZoomMode->addItem(QStringLiteral("自定义百分比"), int(BookmarkZoomMode::Percentage));
+    m_bookmarkZoomMode->addItem(QStringLiteral("适合页面"), int(BookmarkZoomMode::FitPage));
+    m_bookmarkZoomMode->addItem(QStringLiteral("适合宽度"), int(BookmarkZoomMode::FitWidth));
+    m_bookmarkZoomMode->addItem(QStringLiteral("适合高度"), int(BookmarkZoomMode::FitHeight));
+    m_bookmarkZoomMode->setCurrentIndex(m_bookmarkZoomMode->findData(int(value.bookmarkZoom.mode)));
+    bookmarkForm->addRow(QStringLiteral("默认缩放方式"), m_bookmarkZoomMode);
+    m_bookmarkZoomPercent = new QSpinBox;
+    m_bookmarkZoomPercent->setAccessibleName(QStringLiteral("书签默认缩放百分比"));
+    m_bookmarkZoomPercent->setRange(MinBookmarkZoomPercent, MaxBookmarkZoomPercent);
+    m_bookmarkZoomPercent->setValue(value.bookmarkZoom.percent);
+    m_bookmarkZoomPercent->setSuffix(QStringLiteral("%"));
+    bookmarkForm->addRow(QStringLiteral("缩放比例"), m_bookmarkZoomPercent);
+    const auto updateBookmarkRows = [this, bookmarkForm] {
+        const bool useDefault = m_bookmarkZoomPolicy->currentData().toBool();
+        bookmarkForm->setRowVisible(m_bookmarkZoomMode, useDefault);
+        bookmarkForm->setRowVisible(m_bookmarkZoomPercent,
+            useDefault && m_bookmarkZoomMode->currentData().toInt() == int(BookmarkZoomMode::Percentage));
+    };
+    connect(m_bookmarkZoomPolicy, &QComboBox::currentIndexChanged, this, updateBookmarkRows);
+    connect(m_bookmarkZoomMode, &QComboBox::currentIndexChanged, this, updateBookmarkRows);
+    updateBookmarkRows();
+    m_bookmarkIncludeFitPage = new QCheckBox(QStringLiteral("也对“适合页面”书签使用此规则"));
+    m_bookmarkIncludeFitPage->setChecked(value.bookmarkZoom.includeFitPage);
+    bookmarkForm->addRow(m_bookmarkIncludeFitPage);
+    const QString fitExplanation = QStringLiteral("旧版 ProperNotes 用 PDF 的 /Fit 表示只跳页。"
+        "勾选后，任何来源的普通 /Fit 书签都会使用上面的缩放规则。");
+    m_bookmarkIncludeFitPage->setToolTip(fitExplanation);
+    auto* bookmarkHelp = new QLabel(fitExplanation);
+    bookmarkHelp->setWordWrap(true);
+    bookmarkForm->addRow(bookmarkHelp);
+    bookmarks->setEnabled(preferencesWritable);
+    readingPage->addWidget(bookmarks);
     auto* history = new QGroupBox(QStringLiteral("历史记录"));
     auto* historyForm = new QFormLayout(history);
     const auto historyInput = [historyForm](const QString& label, const QString& suffix, int limit) {
@@ -494,6 +536,10 @@ AppPreferenceValues SettingsDialog::values() const
     result.favoritesBar.orientation = m_favoritesOrientation->currentData().toString();
     result.tools.layout = m_layoutMode->currentData().toString();
     result.defaultPaperStyle = PaperStyle(m_defaultPaperStyle->currentData().toInt());
+    result.bookmarkZoom.useDefault = m_bookmarkZoomPolicy->currentData().toBool();
+    result.bookmarkZoom.mode = BookmarkZoomMode(m_bookmarkZoomMode->currentData().toInt());
+    result.bookmarkZoom.percent = m_bookmarkZoomPercent->value();
+    result.bookmarkZoom.includeFitPage = m_bookmarkIncludeFitPage->isChecked();
     result.editHistoryLimit = m_editHistoryLimit->value();
     result.viewHistoryLimit = m_viewHistoryLimit->value();
     result.tools.thumbnailSize = m_thumbnailSize->value();
