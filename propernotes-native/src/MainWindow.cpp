@@ -205,7 +205,11 @@ void MainWindow::applyPreferences(const AppPreferenceValues& values)
         propernotes::applyFavorite(*m_liveFavorite->active, effective.tools, effective.penColor, effective.penWidthPt);
     const bool layoutChanged = values.tools.layout != m_preferences.tools.layout;
     const bool previouslySingle = isSingleUse(m_tool);
+    const bool editLimitChanged = values.editHistoryLimit != m_preferences.editHistoryLimit;
+    const bool viewLimitChanged = values.viewHistoryLimit != m_preferences.viewHistoryLimit;
     m_preferences = values;
+    if (editLimitChanged) applyEditHistoryLimit();
+    if (viewLimitChanged) trimViewHistories();
     m_color = effective.penColor;
     const bool wasUpdating = m_updatingUi;
     m_updatingUi = true;

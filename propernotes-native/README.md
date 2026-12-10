@@ -8,6 +8,11 @@ Developed through human and AI collaboration. Some AI-assisted material has not 
 
 ## English (en)
 
+In 0.3.26, right-click Undo or Redo to see the current tab's edit history.
+Right-click Back or Forward to see view destinations. The next step appears
+first in each list. The default limits per document are 100 edit operations
+and 50 view destinations. Adjust them in Settings → Reading and Session.
+
 0.3.25 carries over application settings when a new portable version starts for
 the first time alongside an older one. It keeps paper defaults, corner-control
 delays, pen pressure, theme, reading and tool options, favorites and backup
@@ -257,6 +262,8 @@ Original code is GPL-3.0-only; original explanatory documentation is CC BY-SA 4.
 
 ## Traditional Chinese (zh-TC)
 
+0.3.26 可在目前分頁按右鍵查看復原或重做的操作，也可在視角上一個或下一個按鈕上按右鍵查看跳轉位置。下一步列在最前面。「設定 → 閱讀與會話」可分別調整每份文件的上限，預設為 100 步編輯操作與 50 個視角位置。
+
 0.3.25 在新版便攜目錄首次開啟時，沿用同一父目錄下舊版的應用程式設定，包括預設紙張、隱藏時間、筆壓、外觀、閱讀、工具收藏和備份偏好。啟動時恢復標籤的開關也會沿用。
 
 0.3.24 將加頁按鈕放在最後一頁縮圖下方，隨側欄與全螢幕縮圖捲動。全螢幕預覽的末列頁碼與按鈕之間留有空間。套索可從工具庫直接使用或加入收藏。新版首次開啟可沿用同一父目錄下舊版的收藏。
@@ -349,6 +356,8 @@ Unicode 原文仍可編輯; 不打包字型, 缺字型時編輯覆蓋層可能�
 完整便攜包以 `Start-ProperNotes.cmd` 啟動, 不需要 WebView2、Node.js 或本機 Qt SDK. 依賴下載及構建只在 GitHub 託管流程執行, 普通啟動不構建或安裝. 實際編譯及驗收範圍見包內紀錄; 構建流程不啟動應用或測試. 原創程式 GPL-3.0-only, 原創說明 CC BY-SA 4.0, 第三方保留原條款.
 
 ## Simplified Chinese (zh-SC)
+
+0.3.26 可在当前标签页右键查看撤销或重做的操作，也可右键点击视角后退或前进按钮查看跳转位置。下一步排在最前面。「设置 → 阅读与会话」可分别调整每份文档的上限，默认为 100 步编辑操作和 50 个视角位置。
 
 0.3.25 在新版便携目录首次打开时，沿用同一父目录下旧版的应用设置，包括默认纸张、隐藏时间、笔压、外观、阅读、工具收藏和备份偏好。启动时恢复标签的开关也会沿用。
 

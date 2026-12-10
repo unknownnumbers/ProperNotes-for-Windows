@@ -171,6 +171,25 @@ SettingsDialog::SettingsDialog(const AppPreferenceValues& value, const QString& 
     readingForm->addRow(QStringLiteral("展开页面的预览尺寸"), m_thumbnailSize);
     reading->setEnabled(preferencesWritable);
     readingPage->addWidget(reading);
+    auto* history = new QGroupBox(QStringLiteral("历史记录"));
+    auto* historyForm = new QFormLayout(history);
+    const auto historyInput = [historyForm](const QString& label, const QString& suffix, int limit) {
+        auto* input = new QSpinBox;
+        input->setAccessibleName(label);
+        input->setRange(MinHistoryLimit, MaxHistoryLimit);
+        input->setValue(limit);
+        input->setSuffix(suffix);
+        historyForm->addRow(label, input);
+        return input;
+    };
+    m_editHistoryLimit = historyInput(QStringLiteral("每份文档的编辑历史上限"), QStringLiteral(" 步"), value.editHistoryLimit);
+    m_viewHistoryLimit = historyInput(QStringLiteral("每份文档的视角历史上限"), QStringLiteral(" 个位置"), value.viewHistoryLimit);
+    auto* historyHelp = new QLabel(QStringLiteral("右键点击左下角的撤销或重做可查看具体操作，右键点击左上角的后退或前进可查看跳转位置。"
+        "应用设置后，所有已打开的标签页都会使用新上限。调低上限会丢弃超出数量的记录，设为 0 会清空并停用对应的历史。两种历史可独立设置。"));
+    historyHelp->setWordWrap(true);
+    historyForm->addRow(historyHelp);
+    history->setEnabled(preferencesWritable);
+    readingPage->addWidget(history);
     m_restoreSession = new QCheckBox(QStringLiteral("启动时恢复上次的文档标签与阅读位置"));
     m_restoreSession->setChecked(true);
     m_restoreSession->setEnabled(false);
@@ -472,6 +491,8 @@ AppPreferenceValues SettingsDialog::values() const
     result.favoritesBar.orientation = m_favoritesOrientation->currentData().toString();
     result.tools.layout = m_layoutMode->currentData().toString();
     result.defaultPaperStyle = PaperStyle(m_defaultPaperStyle->currentData().toInt());
+    result.editHistoryLimit = m_editHistoryLimit->value();
+    result.viewHistoryLimit = m_viewHistoryLimit->value();
     result.tools.thumbnailSize = m_thumbnailSize->value();
     result.tools.inputFollowsTool = m_inputFollowsTool->isChecked();
     result.tools.pressureEnabled = m_pressureEnabled->isChecked();

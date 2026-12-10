@@ -4,21 +4,28 @@
 #include "ToolIcon.h"
 #include <QAction>
 #include <QApplication>
+#include <QContextMenuEvent>
 #include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QListWidget>
 #include <QMenu>
+#include <QScreen>
 #include <QScopedValueRollback>
+#include <QScroller>
+#include <QScrollBar>
 #include <QToolButton>
 #include <QTouchEvent>
+#include <QWidgetAction>
 #include <algorithm>
 #include <utility>
 
 namespace propernotes {
 ReadingControls::ReadingControls(QWidget* viewport, const QList<QAction*>& history,
                                  const QList<QAction*>& edits,
+                                 std::function<QStringList(QAction*)> historyEntries,
                                  QAction* zoomOut, QAction* zoomIn, QMenu* viewMenu, QObject* parent)
-    : QObject(parent), m_viewport(viewport), m_viewMenu(viewMenu)
+    : QObject(parent), m_viewport(viewport), m_viewMenu(viewMenu), m_historyEntries(std::move(historyEntries))
 {
     const QString labels[GroupCount]{QStringLiteral("视角返回与前进"), QStringLiteral("撤销与重做"),
         QStringLiteral("缩放与视图")};
@@ -63,9 +70,19 @@ ReadingControls::ReadingControls(QWidget* viewport, const QList<QAction*>& histo
         button->setFocusPolicy(Qt::TabFocus);
         button->setAccessibleName(action->text());
         panel->layout()->addWidget(button);
+        return button;
     };
-    for (auto* action : history) add(m_panels[ViewHistory], action);
-    for (auto* action : edits) add(m_panels[EditHistory], action);
+    const auto addHistoryButtons = [&](Group group, const QList<QAction*>& actions) {
+        auto* panel = m_panels[group];
+        for (auto* action : actions) {
+            auto* button = add(panel, action);
+            const auto tip = action->text() + QStringLiteral("（右键查看历史）");
+            action->setToolTip(tip);
+            button->setAccessibleDescription(tip);
+        }
+    };
+    addHistoryButtons(ViewHistory, history);
+    addHistoryButtons(EditHistory, edits);
     add(m_panels[Zoom], zoomOut);
     m_zoom = new QToolButton(m_panels[Zoom]);
     m_zoom->setFocusPolicy(Qt::TabFocus);
@@ -86,6 +103,56 @@ ReadingControls::ReadingControls(QWidget* viewport, const QList<QAction*>& histo
         m_viewport = nullptr;
     });
     refreshAppearance(); place();
+}
+
+void ReadingControls::showHistoryMenu(Group group, QAction* action, const QPoint& position,
+                                      const QStringList& entries)
+{
+    if (m_historyMenu) m_historyMenu->close();
+    auto* menu = new QMenu(m_viewport);
+    m_historyMenu = menu;
+    m_historyMenuGroup = group;
+    m_timers[group].stop();
+    const QString title = QStringLiteral("%1历史（%2）").arg(action->text()).arg(entries.size());
+    menu->addSection(title);
+    if (entries.isEmpty()) {
+        menu->addAction(QStringLiteral("暂无记录"))->setEnabled(false);
+    } else {
+        auto* list = new QListWidget(menu);
+        list->setAccessibleName(title);
+        list->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        list->setSelectionMode(QAbstractItemView::NoSelection);
+        list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        list->setUniformItemSizes(true);
+        list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        QScroller::grabGesture(list->viewport(), QScroller::TouchGesture);
+        int width = list->fontMetrics().horizontalAdvance(title);
+        for (qsizetype i = 0; i < entries.size(); ++i) {
+            const QString row = QStringLiteral("%1.  %2").arg(i + 1).arg(entries[i]);
+            auto* item = new QListWidgetItem(row, list);
+            item->setToolTip(entries[i]);
+            width = std::max(width, list->fontMetrics().horizontalAdvance(row));
+        }
+        auto* screen = QApplication::screenAt(position);
+        const QSize available = (screen ? screen : m_viewport->screen())->availableGeometry().size();
+        const int rows = std::min(12, list->count());
+        list->setFixedSize(std::min(std::max(220, width + list->verticalScrollBar()->sizeHint().width() + 24),
+                                    std::max(100, available.width() - 32)),
+                           std::min(rows * list->sizeHintForRow(0) + 2 * list->frameWidth() + 4,
+                                    std::max(48, available.height() - 100)));
+        auto* contents = new QWidgetAction(menu);
+        contents->setDefaultWidget(list);
+        menu->addAction(contents);
+    }
+    connect(menu, &QMenu::aboutToHide, this, [this, menu, group] {
+        if (m_historyMenu == menu) {
+            m_historyMenu = nullptr;
+            m_historyMenuGroup = -1;
+            schedule(group);
+        }
+        menu->deleteLater();
+    });
+    menu->popup(position);
 }
 void ReadingControls::setHideDelaysMs(int viewHistoryMs, int editHistoryMs, int zoomMs)
 {
@@ -191,7 +258,8 @@ bool ReadingControls::held(int group) const
 {
     const auto* focus = QApplication::focusWidget();
     return m_panels[group]->underMouse() || (focus && (focus == m_panels[group] || m_panels[group]->isAncestorOf(focus)))
-        || m_contactHeld.contains(group) || m_touchOpenedGroup == group || (group == Zoom && m_viewMenu->isVisible());
+        || m_contactHeld.contains(group) || m_touchOpenedGroup == group || group == m_historyMenuGroup
+        || (group == Zoom && m_viewMenu->isVisible());
 }
 int ReadingControls::groupOf(QWidget* widget) const
 {
@@ -221,6 +289,20 @@ bool ReadingControls::eventFilter(QObject* watched, QEvent* event)
         m_placeTimer.start();
     auto* widget = qobject_cast<QWidget*>(watched);
     const int group = groupOf(widget);
+    if (type == QEvent::ContextMenu && (group == ViewHistory || group == EditHistory)) {
+        auto* context = static_cast<QContextMenuEvent*>(event);
+        auto* button = qobject_cast<QToolButton*>(widget);
+        if (!button && widget == m_panels[group])
+            button = qobject_cast<QToolButton*>(widget->childAt(context->pos()));
+        if (button && button->defaultAction()) {
+            auto* action = button->defaultAction();
+            const auto position = context->reason() == QContextMenuEvent::Keyboard
+                ? button->mapToGlobal(button->rect().center()) : context->globalPos();
+            showHistoryMenu(static_cast<Group>(group), action, position, m_historyEntries(action));
+            event->accept();
+            return true;
+        }
+    }
     if(!m_placing&&(group>=0||watched==m_viewport)&&
         (type==QEvent::FontChange||type==QEvent::StyleChange||
          type==QEvent::PaletteChange||type==QEvent::LayoutRequest))

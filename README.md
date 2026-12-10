@@ -8,6 +8,8 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
+0.3.26 adds right-click history menus for edit actions and view destinations in the current tab. The two history limits can be adjusted separately in Settings. 原生 0.3.26 可在目前分頁按右鍵查看編輯操作與視角跳轉位置，並可在設定中分別調整兩種歷史記錄的上限。原生 0.3.26 可在当前标签页右键查看编辑操作和视角跳转位置，并可在设置里分别调整两种历史记录的上限。
+
 0.3.25 carries over all application preferences when upgrading from a sibling portable installation. 原生 0.3.25 升級時可沿用同一父目錄下舊版的完整應用程式設定。原生 0.3.25 升级时可沿用同一父目录下旧版的完整应用设置。
 
 0.3.24 places the add-page button after the last thumbnail, leaves space below the final row in the full-screen overview, makes Lasso a favorite, and carries over favorites on first launch from a sibling upgrade folder. 原生 0.3.24 將加頁按鈕放在最後一張縮圖後方，末列留空。套索可加入收藏，新版首次開啟可沿用同一父目錄下舊版的收藏。原生 0.3.24 将加页按钮放在最后一张缩略图后面，末排留空。套索可加入收藏，新版首次打开可沿用同一父目录下旧版的收藏。

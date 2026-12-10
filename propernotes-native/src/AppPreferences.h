@@ -15,6 +15,10 @@ inline constexpr int MinControlsHideDelayMs = 0;
 inline constexpr int DefaultControlsHideDelayMs = 500;
 inline constexpr int MaxControlsHideDelayMs = 30'000;
 inline constexpr int ControlsHideDelayStepMs = 100;
+inline constexpr int MinHistoryLimit = 0;
+inline constexpr int MaxHistoryLimit = 1000;
+inline constexpr int DefaultEditHistoryLimit = 100;
+inline constexpr int DefaultViewHistoryLimit = 50;
 
 struct AppPreferenceValues {
     QString theme = QStringLiteral("system");
@@ -25,6 +29,8 @@ struct AppPreferenceValues {
     int viewHistoryHideDelayMs = DefaultControlsHideDelayMs;
     int editHistoryHideDelayMs = DefaultControlsHideDelayMs;
     int zoomControlsHideDelayMs = DefaultControlsHideDelayMs;
+    int editHistoryLimit = DefaultEditHistoryLimit;
+    int viewHistoryLimit = DefaultViewHistoryLimit;
     QColor penColor = QColor(QStringLiteral("#202833"));
     qreal penWidthPt = 2.5;
     ToolPreferences tools;

@@ -91,7 +91,7 @@ private:
     void insertPaperPage(int index, int referencePage);
     void showPageActions(const QPoint& position);
     void addOutlineEntry();
-    void editOutline(const OutlineTree& outline);
+    void editOutline(const OutlineTree& outline, const QString& description);
     bool canEditStructure() const;
     void refreshOutlinePane();
     struct StructureEdit {
@@ -117,12 +117,15 @@ private:
     struct EditRecord {
         int page;
         PageAnnotations before, after;
-        QString reason;
+        QString description;
         QUuid focus;
         qsizetype bytes;
         std::optional<StructureEdit> structure;
     };
     void pushEditHistory(EditRecord record);
+    void trimEditHistory(QVector<EditRecord>& undo, QVector<EditRecord>& redo, qsizetype& bytes) const;
+    void applyEditHistoryLimit();
+    QStringList editHistoryEntries(bool redo) const;
     void refreshDirtyState();
     void editHistory(bool redo);
     void copySelectedObjects(bool cut);
@@ -135,6 +138,9 @@ private:
     void updateToolUi();
     bool isSingleUse(InkCanvas::Tool tool) const;
     void viewChanged(const DocumentView::ViewState& state, const QString& reason);
+    QStringList viewHistoryLabels(int direction) const;
+    void trimViewHistories();
+    void remapViewHistoryPages(int first, int delta);
     void navigateHistory(int direction);
     void openPageOverview();
     void requestPageRender(int page, qreal scale, quint64 id, int route);

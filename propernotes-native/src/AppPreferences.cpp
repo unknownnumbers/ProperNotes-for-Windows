@@ -24,7 +24,7 @@ namespace {
 constexpr qint64 MaximumSettingsBytes = 256 * 1024;
 constexpr int MaximumRoots = 32;
 constexpr int FullProfileSchemaVersion = 18;
-constexpr int SettingsSchemaVersion = FullProfileSchemaVersion;
+constexpr int SettingsSchemaVersion = 19;
 constexpr int MaximumSeedSources = 64;
 
 using PortableVersion = std::array<int, 4>;
@@ -117,6 +117,8 @@ QJsonObject generalPreferencesJson(const AppPreferenceValues& values)
             {QStringLiteral("editTextMarkups"), values.editTextMarkups},
             {QStringLiteral("lassoSelection"), values.lassoSelection},
             {QStringLiteral("defaultPaperStyle"), int(values.defaultPaperStyle)},
+            {QStringLiteral("editHistoryLimit"), values.editHistoryLimit},
+            {QStringLiteral("viewHistoryLimit"), values.viewHistoryLimit},
             {QStringLiteral("controlsHideDelay"), controlsHideDelay}};
 }
 
@@ -195,6 +197,10 @@ bool AppPreferences::validate(const AppPreferenceValues& value, QString* error)
         return fail(error, QStringLiteral("插页默认纸张样式无效，未覆盖设置。"));
     if (!QStringList{QStringLiteral("system"), QStringLiteral("light"), QStringLiteral("dark")}.contains(value.theme))
         return fail(error, QStringLiteral("界面主题无效。"));
+    for (const int limit : {value.editHistoryLimit, value.viewHistoryLimit}) {
+        if (limit < MinHistoryLimit || limit > MaxHistoryLimit)
+            return fail(error, QStringLiteral("历史记录数量须在 %1 到 %2 之间。").arg(MinHistoryLimit).arg(MaxHistoryLimit));
+    }
     for (const int delay : {value.controlsHideDelayMs, value.viewHistoryHideDelayMs,
                             value.editHistoryHideDelayMs, value.zoomControlsHideDelayMs}) {
         if (delay < MinControlsHideDelayMs || delay > MaxControlsHideDelayMs || delay % ControlsHideDelayStepMs != 0)
@@ -294,6 +300,10 @@ bool AppPreferences::parseValues(const QByteArray& bytes, AppPreferenceValues& v
     else if (schemaVersion >= 10) rootKeys.append(QStringLiteral("controlsHideDelaySeconds"));
     if (schemaVersion >= 15) rootKeys.append(QStringLiteral("defaultPaperStyle"));
     if (schemaVersion >= 16) rootKeys.append(QStringLiteral("lassoSelection"));
+    if (schemaVersion >= 19) {
+        rootKeys.append(QStringLiteral("editHistoryLimit"));
+        rootKeys.append(QStringLiteral("viewHistoryLimit"));
+    }
     if (!exactKeys(root, rootKeys))
         return fail(error, QStringLiteral("设置文件含未知字段；未覆盖原文件。"));
     const QJsonObject backup = root.value(QStringLiteral("backup")).toObject();
@@ -305,6 +315,14 @@ bool AppPreferences::parseValues(const QByteArray& bytes, AppPreferenceValues& v
         !backup.value(QStringLiteral("directory")).isString() || !backup.value(QStringLiteral("knownDirectories")).isArray())
         return fail(error, QStringLiteral("设置字段类型或范围无效；未覆盖原文件。"));
     AppPreferenceValues candidate;
+    if (schemaVersion >= 19) {
+        const auto editLimit = root.value(QStringLiteral("editHistoryLimit"));
+        const auto viewLimit = root.value(QStringLiteral("viewHistoryLimit"));
+        if (!integer(editLimit, MinHistoryLimit, MaxHistoryLimit) || !integer(viewLimit, MinHistoryLimit, MaxHistoryLimit))
+            return fail(error, QStringLiteral("历史记录数量无效，原设置文件保留。"));
+        candidate.editHistoryLimit = editLimit.toInt();
+        candidate.viewHistoryLimit = viewLimit.toInt();
+    }
     if (schemaVersion >= 16) {
         const auto lasso = root.value(QStringLiteral("lassoSelection"));
         if (!lasso.isBool())

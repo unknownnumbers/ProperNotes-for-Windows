@@ -201,14 +201,15 @@ void MainWindow::changePaperPages(bool insert, int page)
     const auto options = choosePaperOptions(insert, !insert, page);
     if (!options || !canEditStructure() || session != m_session || generation != m_documentGeneration) return;
     if (insert) {
-        performStructureEdit({{}, {}, page + 1, options->count}, QStringLiteral("插入空白页"),
+        const auto description = QStringLiteral("从第 %1 页起插入 %2 页空白页").arg(page + 2).arg(options->count);
+        performStructureEdit({{}, {}, page + 1, options->count}, description,
             [index = page + 1, options = *options](PdfDocument& document) {
                 return document.insertBlankPages(index, options.size, options.count, options.style);
             });
     } else if (options->style != m_paperStyles.value(page, PaperStyle::Blank)) {
-        performStructureEdit({{}, {}, page, 0}, QStringLiteral("更改纸张样式"), [page, style = options->style](PdfDocument& document) {
-            return document.setPaperStyle(page, style);
-        });
+        const auto description = QStringLiteral("第 %1 页 · 更改纸张样式").arg(page + 1);
+        performStructureEdit({{}, {}, page, 0}, description,
+            [page, style = options->style](PdfDocument& document) { return document.setPaperStyle(page, style); });
     }
 }
 
@@ -217,7 +218,7 @@ void MainWindow::insertPaperPage(int index, int referencePage)
     if (!canEditStructure() || index < 0 || index > m_pageCount) return;
     const auto referenceSize = m_geometry.value(referencePage).displaySize;
     const auto size = supportedPaperSize(referenceSize) ? referenceSize : A4Paper;
-    performStructureEdit({{}, {}, index, 1}, QStringLiteral("插入空白页"),
+    performStructureEdit({{}, {}, index, 1}, QStringLiteral("插入第 %1 页（空白页）").arg(index + 1),
         [index, size, style = m_preferences.defaultPaperStyle](PdfDocument& document) {
             return document.insertBlankPages(index, size, 1, style);
         });
@@ -246,7 +247,7 @@ void MainWindow::showPageActions(const QPoint& position)
     else if (choice == before) insertPaperPage(page, page);
     else if (choice == after) insertPaperPage(page + 1, page);
     else if (choice == remove) {
-        performStructureEdit({{}, {}, page, -1}, QStringLiteral("删除页面"),
+        performStructureEdit({{}, {}, page, -1}, QStringLiteral("删除第 %1 页").arg(page + 1),
             [page](PdfDocument& document) { return document.deletePage(page); });
     }
 }
@@ -267,13 +268,13 @@ void MainWindow::addOutlineEntry()
     }
     auto outline = m_outline;
     outline.append(OutlineEntry{0, title, page, {}});
-    editOutline(outline);
+    editOutline(outline, QStringLiteral("第 %1 页 · 添加目录项“%2”").arg(page + 1).arg(title.simplified()));
 }
 
-void MainWindow::editOutline(const OutlineTree& outline)
+void MainWindow::editOutline(const OutlineTree& outline, const QString& description)
 {
     if (!canEditStructure() || !m_outlineEditable || outline == m_outline) return;
-    performStructureEdit({}, QStringLiteral("编辑目录"),
+    performStructureEdit({}, description,
         [outline](PdfDocument& document) { return document.setOutline(outline); });
 }
 
@@ -286,6 +287,7 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
     const auto annotations = m_pageAnnotations;
     const auto session = m_session;
     const bool changesPages = edit.index >= 0;
+    const bool recordHistory = !redo && m_preferences.editHistoryLimit > 0;
     const QPointer<MainWindow> window(this);
     m_fileBusy = true;
     if (changesPages) resetTextSearch(false);
@@ -293,7 +295,7 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
     updateUi();
     statusBar()->showMessage(QStringLiteral("正在更新 PDF…"));
     QMetaObject::invokeMethod(m_workerContext,
-        [window, session, annotations, view, edit = std::move(edit), reason, operation = std::move(operation), redo, changesPages]() mutable {
+        [window, session, annotations, view, edit = std::move(edit), reason, operation = std::move(operation), redo, changesPages, recordHistory]() mutable {
             StructureResult result;
             PdfDocument::StructureState rollback;
             auto* document = session->document.get();
@@ -315,7 +317,7 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
                         if (!changed) result.error = document->lastError();
                     }
                     if (changed) {
-                        if (!redo) {
+                        if (recordHistory) {
                             edit.before = rollback;
                             edit.after = document->captureStructure();
                             result.historyBytes = document->structureSnapshotBytes(edit.before) + document->structureSnapshotBytes(edit.after);
@@ -327,7 +329,7 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
                             // Retain the GUI values as well as the worker's PDF
                             // snapshots, which normalize colors for storage.
                             if (!redo) {
-                                edit.beforeAnnotations = annotations;
+                                if (recordHistory) edit.beforeAnnotations = annotations;
                                 if (edit.pageDelta == 0) edit.afterAnnotations = annotations;
                                 else {
                                     for (int page = 0; page < document->pageCount(); ++page) {
@@ -354,7 +356,7 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
             if (!ok && changed) document->restoreStructure(rollback);
             if (!window) return;
             QMetaObject::invokeMethod(window.data(),
-                [window, view = view, edit = std::move(edit), reason, redo, changesPages, ok, result = std::move(result)]() mutable {
+                [window, view = view, edit = std::move(edit), reason, redo, changesPages, recordHistory, ok, result = std::move(result)]() mutable {
                     if (!window) return;
                     if (!ok) {
                         window->finishFileOperation();
@@ -368,7 +370,7 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
                         auto& source = *redo ? window->m_editRedo : window->m_editUndo;
                         auto& destination = *redo ? window->m_editUndo : window->m_editRedo;
                         destination.append(source.takeLast());
-                    } else {
+                    } else if (recordHistory) {
                         window->pushEditHistory({-1, {}, {}, reason, {}, result.historyBytes, std::move(edit)});
                     }
                     window->m_structureRevision = result.revision;
@@ -388,12 +390,7 @@ void MainWindow::performStructureEdit(StructureEdit edit, const QString& reason,
                             return page + delta;
                         };
                         if (delta != 0) {
-                            for (auto& previousView : window->m_viewHistory) {
-                                const int oldPage = previousView.page;
-                                previousView.page = remap(oldPage);
-                                if (delta < 0 && oldPage >= index && oldPage < index - delta)
-                                    previousView.pdfAnchor = window->m_geometry[nearest].pdfRect.center();
-                            }
+                            window->remapViewHistoryPages(index, delta);
                             auto& clipboard = window->m_objectClipboard;
                             if (window->m_activeTab >= 0 && clipboard.tabId == window->m_tabs[window->m_activeTab]->id) {
                                 if (delta < 0 && clipboard.sourcePage >= index && clipboard.sourcePage < index - delta) clipboard = {};

@@ -22,7 +22,7 @@ public:
 signals:
     void addRequested();
     void pageActivated(int page);
-    void outlineEdited(const OutlineTree& proposed);
+    void outlineEdited(const OutlineTree& proposed, const QString& description);
 
 private:
     class TreeWidget;

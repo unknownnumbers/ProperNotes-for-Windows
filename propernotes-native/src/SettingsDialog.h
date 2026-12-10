@@ -72,6 +72,8 @@ private:
     QComboBox* m_favoritesOrientation = nullptr;
     QComboBox* m_layoutMode = nullptr;
     QComboBox* m_defaultPaperStyle = nullptr;
+    QSpinBox* m_editHistoryLimit = nullptr;
+    QSpinBox* m_viewHistoryLimit = nullptr;
     QSpinBox* m_thumbnailSize = nullptr;
     QCheckBox* m_restoreSession = nullptr;
     QCheckBox* m_inputFollowsTool = nullptr;

@@ -221,6 +221,7 @@ void OutlinePane::openItemMenu(const QPoint& position)
     OutlineTree proposed = m_outline;
     const auto entry = locate(proposed, id);
     if (!entry.siblings) return;
+    QString description;
     if (chosen == rename) {
         auto& title = (*entry.siblings)[entry.index].title;
         bool ok = false;
@@ -233,10 +234,12 @@ void OutlinePane::openItemMenu(const QPoint& position)
             return;
         }
         title = replacement;
+        description = QStringLiteral("将目录项重命名为“%1”").arg(title.simplified());
     } else if (chosen == remove) {
+        description = QStringLiteral("删除目录项“%1”").arg((*entry.siblings)[entry.index].title.simplified());
         entry.siblings->removeAt(entry.index);
     }
-    Q_EMIT outlineEdited(proposed);
+    Q_EMIT outlineEdited(proposed, description);
 }
 
 void OutlinePane::offerMove(quint64 sourceId, quint64 targetId, DropPlace place)
@@ -246,6 +249,7 @@ void OutlinePane::offerMove(quint64 sourceId, quint64 targetId, DropPlace place)
     const auto source = locate(proposed, sourceId);
     if (!source.siblings) return;
     auto moved = source.siblings->takeAt(source.index);
+    const QString description = QStringLiteral("移动目录项“%1”").arg(moved.title.simplified());
     if (place == DropPlace::Root) {
         proposed.append(std::move(moved));
     } else {
@@ -258,7 +262,7 @@ void OutlinePane::offerMove(quint64 sourceId, quint64 targetId, DropPlace place)
         else
             target.siblings->insert(target.index + (place == DropPlace::After ? 1 : 0), std::move(moved));
     }
-    if (proposed != m_outline) Q_EMIT outlineEdited(proposed);
+    if (proposed != m_outline) Q_EMIT outlineEdited(proposed, description);
 }
 
 } // namespace propernotes

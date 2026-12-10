@@ -99,7 +99,11 @@ void MainWindow::buildReaderChrome()
         }
     });
     m_readingControls = new ReadingControls(m_view->viewport(), {m_backAction,m_forwardAction},
-                                           {m_undoAction,m_redoAction}, m_zoomOutAction, m_zoomInAction, viewMenu, this);
+        {m_undoAction,m_redoAction}, [this](QAction* action) {
+            if (action == m_undoAction || action == m_redoAction)
+                return editHistoryEntries(action == m_redoAction);
+            return viewHistoryLabels(action == m_backAction ? -1 : 1);
+        }, m_zoomOutAction, m_zoomInAction, viewMenu, this);
     for (auto* action : {m_backAction,m_forwardAction})
         connect(action, &QAction::triggered, m_readingControls, &ReadingControls::revealHistory);
     for (auto* action : {m_undoAction,m_redoAction})

@@ -48,6 +48,14 @@ by ProperNotes. Save the PDF to retain page changes and annotations.
 
 ### Corner controls
 
+Right-click Undo or Redo in the lower left to see edit operations for the
+current tab. Right-click Back or Forward in the upper left to see where each
+step would take you. Each menu lists the next step first. In
+Settings → Reading and Session → History, choose separate per-document limits
+from 0 to 1,000. The defaults are 100 edit operations and 50 view destinations.
+Applying a lower limit discards excess entries in every open tab. Setting a
+limit to 0 clears and disables that history.
+
 Open Settings → Appearance and interface to adjust the hide delay from 0
 to 30 seconds in 0.1 second increments. Clear the uniform delay option to set
 individual delays for upper-left view history, lower-left undo and redo, and
@@ -337,6 +345,10 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 ## Traditional Chinese (zh-TC)
 
+### 查看歷史記錄
+
+在左下角的復原或重做按鈕上按右鍵，可查看目前分頁的編輯操作。在左上角的視角上一個或下一個按鈕上按右鍵，可查看每一步會跳到哪裡。下一步列在最前面。「設定 → 閱讀與會話 → 歷史記錄」可分別設定每份文件的編輯歷史與視角歷史上限，範圍均為 0 至 1,000，預設為 100 步與 50 個位置。套用較低的上限會捨棄所有已開啟分頁中超出的記錄，設為 0 會清空並停用該類歷史。
+
 ### 升級時沿用設定
 
 保留新舊版便攜目錄原名，並將它們放在同一父目錄。新版尚未有設定檔時，首次開啟會沿用舊版的應用程式設定並儲存至新版目錄。從僅能沿用收藏的舊版升級時，可用更早的自訂設定補齊預設項目。新版已有的設定優先。啟動時恢復標籤的開關也會沿用。預設 `Backups` 對應新版目錄，備份檔留在原處。
@@ -463,6 +475,10 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 可選遷移, 管理器支援目前/勾選/全部清理和校驗後另存恢復副本. 不代替普通儲存.
 
 ## Simplified Chinese (zh-SC)
+
+### 查看历史记录
+
+右键点击左下角的撤销或重做，可查看当前标签页的编辑操作。右键点击左上角的视角后退或前进，可查看每一步会跳到哪里。下一步排在最前面。「设置 → 阅读与会话 → 历史记录」可分别设置每份文档的编辑历史和视角历史上限，范围均为 0 至 1,000，默认为 100 步和 50 个位置。应用较低的上限会丢弃所有已打开标签页里超出的记录，设为 0 会清空并停用对应的历史。
 
 ### 升级时继承设置
 

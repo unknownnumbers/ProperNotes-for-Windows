@@ -110,6 +110,45 @@ QRectF focusBounds(const PageAnnotations& page, const QUuid& id)
     for (const auto& shape : page.shapes) if (shape.id == id) return shapeBounds(shape);
     return {};
 }
+QString annotationHistoryDescription(int page, const QString& reason,
+                                     const PageAnnotations& before, const PageAnnotations& after)
+{
+    static const QHash<QString, QString> labels{
+        {QStringLiteral("annotation-lock"), QStringLiteral("锁定批注")},
+        {QStringLiteral("annotation-unlock"), QStringLiteral("解锁批注")},
+        {QStringLiteral("annotation-style"), QStringLiteral("修改批注样式")},
+        {QStringLiteral("annotation-cut"), QStringLiteral("剪切批注")},
+        {QStringLiteral("annotation-paste"), QStringLiteral("粘贴批注")},
+        {QStringLiteral("annotation-scale"), QStringLiteral("缩放批注")},
+        {QStringLiteral("annotation-rotate"), QStringLiteral("旋转批注")},
+        {QStringLiteral("move"), QStringLiteral("移动批注")},
+        {QStringLiteral("erase"), QStringLiteral("擦除批注")},
+        {QStringLiteral("delete"), QStringLiteral("删除批注")},
+        {QStringLiteral("text-resize"), QStringLiteral("调整文字框大小")},
+        {QStringLiteral("text-edit"), QStringLiteral("编辑文字框")},
+        {QStringLiteral("text-create"), QStringLiteral("添加文字框")}
+    };
+    QString label;
+    if ((reason == QStringLiteral("ink") || reason == QStringLiteral("highlighter")) && !after.strokes.isEmpty()) {
+        const auto& stroke = after.strokes.back();
+        const auto name = stroke.kind == InkStrokeKind::Highlighter ? QStringLiteral("自由荧光笔") : QStringLiteral("手写笔迹");
+        label = QStringLiteral("%1 · %2 pt · %3").arg(name).arg(stroke.widthPt, 0, 'g', 5).arg(stroke.color.name());
+    } else if (reason == QStringLiteral("text-review") && !after.textMarkups.isEmpty()) {
+        label = QStringLiteral("添加正文%1").arg(textMarkupKindName(after.textMarkups.back().kind));
+    } else if (reason == QStringLiteral("shape") && !after.shapes.isEmpty()) {
+        switch (after.shapes.back().kind) {
+        case ShapeKind::Line: label = QStringLiteral("绘制直线"); break;
+        case ShapeKind::Arrow: label = QStringLiteral("绘制箭头"); break;
+        case ShapeKind::Rectangle: label = QStringLiteral("绘制矩形"); break;
+        case ShapeKind::Ellipse: label = QStringLiteral("绘制椭圆"); break;
+        }
+    } else if (reason == QStringLiteral("text-edit") && after.textBoxes.size() < before.textBoxes.size()) {
+        label = QStringLiteral("删除空文字框");
+    } else {
+        label = labels.value(reason, QStringLiteral("编辑批注"));
+    }
+    return QStringLiteral("第 %1 页 · %2").arg(page + 1).arg(label);
+}
 QString layoutName(DocumentView::LayoutMode mode)
 {
     switch (mode) {
@@ -123,6 +162,51 @@ bool sameView(const DocumentView::ViewState& a, const DocumentView::ViewState& b
 {
     return a.valid && b.valid && a.page == b.page && a.layout == b.layout && a.zoomMode == b.zoomMode &&
         std::abs(a.zoom - b.zoom) < 1e-6 && QLineF(a.pdfAnchor, b.pdfAnchor).length() < 0.5;
+}
+
+void trimViewHistory(QVector<DocumentView::ViewState>& states, int& cursor, int limit)
+{
+    // The current location does not consume a destination. When the user has
+    // gone back, keep the nearest destinations on both sides of it.
+    const int capacity = limit + 1;
+    const int size = int(states.size());
+    if (size <= capacity) return;
+    const int first = std::clamp(cursor - capacity / 2, 0, size - capacity);
+    if (first > 0) states.remove(0, first);
+    states.resize(capacity);
+    cursor -= first;
+}
+
+QString viewDestinationLabel(const DocumentView::ViewState& view, const PageGeometry& geometry)
+{
+    QString layout;
+    switch (view.layout) {
+    case DocumentView::LayoutMode::SinglePage: layout = QStringLiteral("单页"); break;
+    case DocumentView::LayoutMode::SingleContinuous: layout = QStringLiteral("单页连续"); break;
+    case DocumentView::LayoutMode::FacingPages: layout = QStringLiteral("双页"); break;
+    case DocumentView::LayoutMode::FacingContinuous: layout = QStringLiteral("双页连续"); break;
+    }
+    QString zoom;
+    switch (view.zoomMode) {
+    case DocumentView::ZoomMode::Free: break;
+    case DocumentView::ZoomMode::FitPage: zoom = QStringLiteral("适合页面 "); break;
+    case DocumentView::ZoomMode::FitWidth: zoom = QStringLiteral("适合宽度 "); break;
+    case DocumentView::ZoomMode::FitHeight: zoom = QStringLiteral("适合高度 "); break;
+    }
+    zoom += QString::number(view.zoom * 100, 'f', view.zoom < 0.1 ? 2 : 0) + QLatin1Char('%');
+    QStringList parts{QStringLiteral("第 %1 页").arg(view.page + 1)};
+    if (geometry.displaySize.width() > 0 && geometry.displaySize.height() > 0) {
+        // Display coordinates already account for page rotation and crop offsets.
+        const QPointF point = geometry.pdfToDisplay.map(view.pdfAnchor);
+        const auto percent = [](qreal offset, qreal length) {
+            return qRound(std::clamp(offset / length, qreal(0), qreal(1)) * 100);
+        };
+        parts << QStringLiteral("距左 %1% ／ 距顶 %2%")
+                     .arg(percent(point.x(), geometry.displaySize.width()))
+                     .arg(percent(point.y(), geometry.displaySize.height()));
+    }
+    parts << zoom << layout;
+    return parts.join(QStringLiteral(" · "));
 }
 } // namespace
 
@@ -148,8 +232,10 @@ void MainWindow::commitAnnotations(int page, const PageAnnotations& before, cons
     m_pageAnnotations = std::move(candidate);
     m_annotationList->updatePageAnnotations(page, after);
     m_lastCommitAccepted = true;
-    const qsizetype bytes = modelBytes(before) + modelBytes(after);
-    pushEditHistory({page, before, after, reason, focus, bytes, {}});
+    if (m_preferences.editHistoryLimit > 0) {
+        const qsizetype bytes = modelBytes(before) + modelBytes(after);
+        pushEditHistory({page, before, after, annotationHistoryDescription(page, reason, before, after), focus, bytes, {}});
+    }
     refreshDirtyState();
     ++m_contentRevision;
     m_sidebarReady.remove(page);
@@ -166,11 +252,46 @@ void MainWindow::pushEditHistory(EditRecord record)
     m_editRedo.clear();
     m_historyBytes += record.bytes;
     m_editUndo.append(std::move(record));
+    trimEditHistory(m_editUndo, m_editRedo, m_historyBytes);
+}
+
+void MainWindow::trimEditHistory(QVector<EditRecord>& undo, QVector<EditRecord>& redo, qsizetype& bytes) const
+{
     constexpr qsizetype HistoryBudget = 256 * 1024 * 1024;
-    while (m_editUndo.size() > 256 || (m_historyBytes > HistoryBudget && m_editUndo.size() > 1)) {
-        m_historyBytes -= m_editUndo.front().bytes;
-        m_editUndo.removeFirst();
+    while (undo.size() + redo.size() > m_preferences.editHistoryLimit ||
+           (bytes > HistoryBudget && undo.size() + redo.size() > 1)) {
+        // Both stacks run from the most distant step to the immediate next one.
+        // Retain a contiguous window at the current state, favoring undo on ties.
+        auto& farther = undo.size() > redo.size() ? undo : redo;
+        bytes -= farther.front().bytes;
+        farther.removeFirst();
     }
+}
+
+void MainWindow::applyEditHistoryLimit()
+{
+    trimEditHistory(m_editUndo, m_editRedo, m_historyBytes);
+    for (qsizetype index = 0; index < m_tabs.size(); ++index) {
+        auto& tab = *m_tabs[index];
+        if (index == m_activeTab) {
+            tab.undo = m_editUndo;
+            tab.redo = m_editRedo;
+            tab.historyBytes = m_historyBytes;
+        } else {
+            trimEditHistory(tab.undo, tab.redo, tab.historyBytes);
+        }
+    }
+}
+
+QStringList MainWindow::editHistoryEntries(bool redo) const
+{
+    const auto& records = redo ? m_editRedo : m_editUndo;
+    QStringList entries;
+    entries.reserve(records.size());
+    for (auto it = records.crbegin(); it != records.crend(); ++it) {
+        entries.append(it->description);
+    }
+    return entries;
 }
 
 void MainWindow::refreshDirtyState()
@@ -186,7 +307,7 @@ void MainWindow::editHistory(bool redo)
     auto& destination = redo ? m_editUndo : m_editRedo;
     if (source.isEmpty()) return;
     if (source.back().structure) {
-        performStructureEdit(*source.back().structure, source.back().reason, {}, redo);
+        performStructureEdit(*source.back().structure, source.back().description, {}, redo);
         return;
     }
     const auto record = source.takeLast();
@@ -582,12 +703,48 @@ void MainWindow::viewChanged(const DocumentView::ViewState& state, const QString
     else {
         m_viewHistory.resize(m_viewHistoryIndex + 1);
         m_viewHistory.append(state);
-        if (m_viewHistory.size() > 256) m_viewHistory.removeFirst();
         m_viewHistoryIndex = int(m_viewHistory.size()) - 1;
+        trimViewHistory(m_viewHistory, m_viewHistoryIndex, m_preferences.viewHistoryLimit);
     }
     m_lastViewReason = reason; m_lastViewChangeMs = now;
     scheduleWorkspaceSave();
     updateUi();
+}
+
+QStringList MainWindow::viewHistoryLabels(int direction) const
+{
+    QStringList labels;
+    if ((direction != -1 && direction != 1) || m_viewHistoryIndex < 0) return labels;
+    for (int i = m_viewHistoryIndex + direction; i >= 0 && i < m_viewHistory.size(); i += direction) {
+        const auto& destination = m_viewHistory.at(i);
+        labels.append(viewDestinationLabel(destination, m_geometry.value(destination.page)));
+    }
+    return labels;
+}
+
+void MainWindow::trimViewHistories()
+{
+    trimViewHistory(m_viewHistory, m_viewHistoryIndex, m_preferences.viewHistoryLimit);
+    for (const auto& tab : std::as_const(m_tabs))
+        trimViewHistory(tab->viewHistory, tab->viewHistoryIndex, m_preferences.viewHistoryLimit);
+}
+
+void MainWindow::remapViewHistoryPages(int first, int delta)
+{
+    QVector<DocumentView::ViewState> remapped;
+    remapped.reserve(m_viewHistory.size());
+    int cursor = -1;
+    for (int i = 0; i < m_viewHistory.size(); ++i) {
+        auto state = m_viewHistory.at(i);
+        if (state.page >= first) {
+            if (delta < 0 && state.page < first - delta) continue;
+            state.page += delta;
+        }
+        remapped.append(state);
+        if (i <= m_viewHistoryIndex) cursor = int(remapped.size()) - 1;
+    }
+    m_viewHistory = std::move(remapped);
+    m_viewHistoryIndex = cursor;
 }
 
 void MainWindow::navigateHistory(int direction)
