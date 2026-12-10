@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Publish verified 0.3.33 native preview
+on:
+  push:
+    branches: ['release/v0.3.33-native-preview.1']
+    paths: ['.github/workflows/publish-0.3.33-preview.yml']
+
+permissions: {}
+concurrency:
+  group: publish-propernotes-0-3-33-preview
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'unknownnumbers/ProperNotes-for-Windows'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_REPO: unknownnumbers/ProperNotes-for-Windows
+      GH_TOKEN: ${{ github.token }}
+      COMMIT: '0b514e957309231bcf94e73405a874b1aa21bb3a'
+      TAG: 'v0.3.33-native-preview.1'
+      PACKAGE: 'ProperNotes-for-Windows-0.3.33-native-preview.1-win-x64'
+      BUILD_RUN: '48623822993'
+      ARTIFACT: '16443963800'
+    steps:
+      - name: Retrieve and verify the existing Windows build
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GH_REPO"
+          gh api "$repo/actions/runs/$BUILD_RUN" |
+            jq -e --arg sha "$COMMIT" '.conclusion == "success" and .head_sha == $sha and .head_branch == "propernotes-native-build"' > /dev/null
+          gh api "$repo/actions/artifacts/$ARTIFACT" |
+            jq -e --arg sha "$COMMIT" --argjson run "$BUILD_RUN" '(.expired == false) and .workflow_run.head_sha == $sha and .workflow_run.id == $run' > /dev/null
+          gh api "$repo/actions/artifacts/$ARTIFACT/zip" > build.zip
+          echo '0a079bb267bde0f05a80271fa0cfd16e4c9076d066bf4aa3c9da290d1bbbf89b  build.zip' | sha256sum --check --strict
+          mkdir assets
+          cd assets
+          unzip -p ../build.zip "$PACKAGE.zip" > "$PACKAGE.zip"
+          unzip -p ../build.zip "$PACKAGE-sources.zip" > "$PACKAGE-sources.zip"
+          unzip -p "$PACKAGE.zip" "$PACKAGE/SHA256SUMS.txt" > portable-files.sha256
+          unzip -p "$PACKAGE.zip" "$PACKAGE/file-license-index.json" > portable-license-index.json
+          unzip -p "$PACKAGE.zip" "$PACKAGE/build-metadata/provenance.json" > build-provenance.json
+          cat > SHA256SUMS.txt <<'CHECKSUMS'
+          bc002eb6ae8bf4073e26ed51d92dcd1f2bfec45c20c06ae34270a09961bf4517  ProperNotes-for-Windows-0.3.33-native-preview.1-win-x64.zip
+          11a55a7e921db7125acd040225d4a81d4f575a31fca4e97b0b9d0767b634b9a7  ProperNotes-for-Windows-0.3.33-native-preview.1-win-x64-sources.zip
+          412483a22abdb33845c8270222a12209f26b1b4e3f41642caa3d15cd87eb3c71  portable-files.sha256
+          f5b187c19e3db58794fbd62f66165baf9f07c2643593b8d0990f133d627b39b6  portable-license-index.json
+          e127bea08dd8d2bbd2866e42afb78d98e7e76e06e3bd1b48ec422e897533b52e  build-provenance.json
+          CHECKSUMS
+          sha256sum --check --strict SHA256SUMS.txt
+
+      - name: Publish the verified assets and source tag
+        shell: bash
+        env:
+          RELEASE_NOTES: |
+            ## English (en)
+
+            ProperNotes is developed through human and AI collaboration. Human review of AI-assisted material is ongoing.
+
+            Download the Windows x64 portable ZIP, extract the whole folder, then double-click `Start-ProperNotes.cmd`. In this preview you can read a PDF, annotate it with a pen, save it and reopen it to edit the strokes.
+
+            - Click a PDF link in Pan mode to jump to a page, open a web address, copy the address or copy the displayed text. Choose **Edit link** to change its destination. Edits support undo, redo and saving.
+            - Closing the reader also dismisses its floating panels and drag previews.
+
+            ## Traditional Chinese (zh-TC)
+
+            本專案由人類與 AI 協作開發. AI 協作內容仍在進行人工審閱.
+
+            下載 Windows x64 便攜版 ZIP, 完整解壓後雙擊 `Start-ProperNotes.cmd`. 可用手寫筆批註 PDF, 儲存後重新開啟可繼續編輯筆跡.
+
+            - 在平移模式點選 PDF 連結, 可跳到文件內的目標、開啟網頁、複製網址或顯示文字. 選擇修正連結可變更目的地, 支援復原、重做與儲存.
+            - 關閉閱讀器時, 浮動面板與拖曳預覽會一起收起.
+
+            ## Simplified Chinese (zh-SC)
+
+            本项目由人类与 AI 协作开发. AI 协作内容仍在进行人工审阅.
+
+            下载 Windows x64 便携版 ZIP, 完整解压后双击 `Start-ProperNotes.cmd`. 可用手写笔批注 PDF, 保存后重新打开可继续编辑笔迹.
+
+            - 在平移模式点选 PDF 链接, 可跳到文档内的目标、打开网页、复制网址或显示文字. 选择修正链接可更改目的地, 支持撤销、重做和保存.
+            - 关闭阅读器时, 悬浮面板和拖动预览会一起收起.
+
+            ## Downloads / 下載 / 下载
+
+            - [Windows x64 portable / 便攜版 / 便携版](https://github.com/unknownnumbers/ProperNotes-for-Windows/releases/download/v0.3.33-native-preview.1/ProperNotes-for-Windows-0.3.33-native-preview.1-win-x64.zip)
+            - [Matching source and dependency sources / 對應原始碼與依賴來源 / 对应源码与依赖来源](https://github.com/unknownnumbers/ProperNotes-for-Windows/releases/download/v0.3.33-native-preview.1/ProperNotes-for-Windows-0.3.33-native-preview.1-win-x64-sources.zip)
+            - `SHA256SUMS.txt` covers the published files. `portable-files.sha256`, `portable-license-index.json` and `build-provenance.json` describe the portable package. 附件提供 SHA256 校驗值、檔案清單、授權索引與構建來源. 附件提供 SHA256 校验值、文件清单、许可索引与构建来源.
+
+            Windows x64 cloud compilation and package checks passed. Application launch, functional tests and device acceptance remain unverified for this build. 此版本已通過雲端編譯及套件核對, 實際啟動、功能及裝置驗收待確認. 此版本已通过云端编译及文件核对, 实际启动、功能和设备验收待确认. [Build / 構建 / 构建](https://github.com/unknownnumbers/ProperNotes-for-Windows/actions/runs/48623822993)
+
+            Original code / 原創程式 / 原创代码 (GPL-3.0-only). Original documentation / 原創說明 / 原创说明 (CC BY-SA 4.0). Third-party components retain their own terms. 第三方元件各依原授權. 第三方组件遵循各自的原许可. [Copyright and licenses / 版權與授權 / 版权与许可](https://github.com/unknownnumbers/ProperNotes-for-Windows/blob/0b514e957309231bcf94e73405a874b1aa21bb3a/propernotes-native/COPYRIGHT.md)
+        run: |
+          set -euo pipefail
+          repo="repos/$GH_REPO"
+          gh api "$repo/git/matching-refs/tags/$TAG" |
+            jq -e --arg ref "refs/tags/$TAG" 'all(.[]; .ref != $ref)' > /dev/null
+          gh api --paginate "$repo/releases?per_page=100" --slurp |
+            jq -e --arg tag "$TAG" 'all(.[][]; .tag_name != $tag)' > /dev/null
+          printf '%s\n' "$RELEASE_NOTES" > notes.md
+          id=$(gh api -X POST "$repo/releases" -f tag_name="$TAG" -f target_commitish="$COMMIT" \
+            -f name="ProperNotes for Windows 0.3.33 - Native Preview 1 (Windows x64)" \
+            -F body=@notes.md -F draft=true -F prerelease=true --jq '.id')
+          cd assets
+          gh release upload "$TAG" "$PACKAGE.zip" "$PACKAGE-sources.zip" portable-files.sha256 \
+            portable-license-index.json build-provenance.json SHA256SUMS.txt
+          sha256sum SHA256SUMS.txt > ../expected.sha256
+          cat SHA256SUMS.txt >> ../expected.sha256
+          LC_ALL=C sort -o ../expected.sha256 ../expected.sha256
+          gh api "$repo/releases/$id/assets?per_page=100" \
+            --jq '.[] | select(.state == "uploaded") | [.digest, .name] | join("  ")' |
+            sed 's/^sha256://' | LC_ALL=C sort > ../uploaded.sha256
+          diff -u ../expected.sha256 ../uploaded.sha256
+          gh api -X POST "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$COMMIT" --jq '.object.sha'
+          gh api -X PATCH "$repo/releases/$id" -F draft=false -F prerelease=true -f make_latest=false --jq '.html_url'
+          gh api "$repo/releases/tags/$TAG" |
+            jq -e --argjson id "$id" '.id == $id and .draft == false and .prerelease == true and (.assets | length) == 6'
+          gh api "$repo/git/ref/tags/$TAG" | jq -e --arg sha "$COMMIT" '.object.type == "commit" and .object.sha == $sha'
