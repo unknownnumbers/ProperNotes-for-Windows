@@ -10,10 +10,19 @@ namespace propernotes {
 namespace {
 using Panel = NavigationPanels::Panel;
 
+void addPanelActions(QMenu* menu, NavigationPanels* host)
+{
+    for (auto panel : {NavigationPanels::Outline, NavigationPanels::Pages, NavigationPanels::Annotations})
+        menu->addAction(host->action(panel));
+}
+
 void populateMenu(QMenu* menu, NavigationPanels* host, Panel source)
 {
     menu->clear();
-    if (source < 0 || source >= NavigationPanels::Count) return;
+    if (source < 0 || source >= NavigationPanels::Count) {
+        addPanelActions(menu, host);
+        return;
+    }
     menu->addSection(QStringLiteral("将「%1」合并为标签").arg(host->action(source)->text()));
     std::array<bool, NavigationPanels::Count> included{};
     bool hasTarget = false;
@@ -45,6 +54,15 @@ void populateMenu(QMenu* menu, NavigationPanels* host, Panel source)
         if (host->canFloatPanel(source)) host->floatPanel(source);
     }, Qt::QueuedConnection);
 }
+}
+
+QMenu* NavigationPanels::createPopupMenu()
+{
+    // The dock widgets are reusable tab containers. Offer the logical panels even
+    // when their last tab was closed or moved to another container.
+    auto* menu = new QMenu(this);
+    addPanelActions(menu, this);
+    return menu;
 }
 
 QToolButton* createPanelMergeButton(NavigationPanels* host,

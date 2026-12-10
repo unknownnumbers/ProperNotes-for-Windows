@@ -8,6 +8,8 @@ Developed through human and AI collaboration. Some AI-assisted material has not 
 
 ## English (en)
 
+0.3.32 lists Outline, Pages and Annotations by name when you right-click a panel header. While dragging a tab or group, a preview of its contents follows the point you grabbed.
+
 0.3.31 aligns navigation tabs and the menu, dock and close buttons on a common
 centerline, with one background and divider across the panel.
 Navigation panels also support a narrower layout. The default dock width can
@@ -286,6 +288,8 @@ Original code is GPL-3.0-only; original explanatory documentation is CC BY-SA 4.
 
 ## Traditional Chinese (zh-TC)
 
+0.3.32 在導覽面板頂列按右鍵，可依名稱選擇目錄、頁面或批註。拖曳分頁或整組時，面板內容的預覽會跟隨滑鼠，維持按下時的位置。
+
 0.3.31 導覽分頁與右側按鈕在同一列垂直置中，頂列共用底色和下邊線。
 面板可繼續縮窄，預設停靠寬度最低可設為 80 個邏輯像素。
 
@@ -391,6 +395,8 @@ Unicode 原文仍可編輯; 不打包字型, 缺字型時編輯覆蓋層可能�
 完整便攜包以 `Start-ProperNotes.cmd` 啟動, 不需要 WebView2、Node.js 或本機 Qt SDK. 依賴下載及構建只在 GitHub 託管流程執行, 普通啟動不構建或安裝. 實際編譯及驗收範圍見包內紀錄; 構建流程不啟動應用或測試. 原創程式 GPL-3.0-only, 原創說明 CC BY-SA 4.0, 第三方保留原條款.
 
 ## Simplified Chinese (zh-SC)
+
+0.3.32 在导航面板顶栏点右键，可按名称选择目录、页面或批注。拖动标签或整组时，面板内容的预览会跟随鼠标，保持按下时的抓取位置。
 
 0.3.31 导航标签与右侧按钮在同一行垂直居中，顶栏共用底色和下边线。
 面板可以继续缩窄，默认停靠宽度最低可设为 80 个逻辑像素。

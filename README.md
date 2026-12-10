@@ -8,6 +8,12 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
+0.3.32 lists Outline, Pages and Annotations by name when you right-click a panel header. While dragging a tab or group, a preview of its contents follows the point you grabbed.
+
+0.3.32 在導覽面板頂列按右鍵，可依名稱選擇目錄、頁面或批註。拖曳分頁或整組時，面板內容的預覽會跟隨滑鼠，維持按下時的位置。
+
+0.3.32 在导航面板顶栏点右键，可按名称选择目录、页面或批注。拖动标签或整组时，面板内容的预览会跟随鼠标，保持按下时的抓取位置。
+
 0.3.31 aligns the navigation tabs and their window controls and adds a compact layout for narrower panels.
 
 原生 0.3.31 讓導覽分頁和視窗按鈕共用一條頂列，並支援更窄的面板。

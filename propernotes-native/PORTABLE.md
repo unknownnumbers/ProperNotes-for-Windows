@@ -25,6 +25,10 @@ row to move the whole group. To merge floating panels, release when the
 destination lights up with the merge prompt. The ⋯ menu can also merge panels.
 The left icons reopen panels you have closed.
 
+You can also right-click the panel header and choose a panel by name. During
+a drag, the panel preview follows the pointer at the point where you grabbed
+it. Press Esc to cancel before releasing the mouse button.
+
 Drag the divider of a docked panel, or the edge of a floating panel, to narrow
 it. Settings → Appearance and Interface → Default dock width accepts 80–1200
 logical pixels. In a narrow header, use ⋯ for the dock and close commands.
@@ -395,6 +399,8 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 左側各有「目錄」「頁面」「批注」圖示。面板頂列左側直接顯示可點選的分頁，右側保留「⋯」、浮動／停靠及關閉按鈕。拖分頁可移動單一欄目，拖頂列空白處可移動整組。當另一個面板亮起並顯示「松开后合并为标签」，放開即可合併。也可點「⋯」選擇合併目標，或從左側圖示重新打開已關閉的欄目。
 
+在頂列按右鍵可按名稱選擇面板。拖曳時，面板預覽會跟隨抓取的位置。放開前可按 Esc 取消。
+
 拉動停靠面板的分隔線或浮動視窗邊緣可繼續縮窄。「設定 → 外觀與介面 → 預設停靠寬度」可輸入 80–1200 個邏輯像素。頂列空間不足時，從「⋯」停靠或關閉欄目；在最窄模式也可從該選單切換同組分頁。
 
 要縮小收藏工具列，先解除圖釘鎖定。直向拖左、右邊緣；橫向拖上、下邊緣。停靠時可拖靠文件的內側邊緣。按鈕、圖示和筆寬角標會一起縮放。在「設定 → 外觀與介面 → 收藏工具列」也能直接輸入兩個方向的尺寸，各自記憶。範圍是 48 至 160 個邏輯像素，原始尺寸為 80。
@@ -535,6 +541,8 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 ### 目录与快捷页面操作
 
 左侧各有「目录」「页面」「批注」图标。面板顶栏左侧直接显示可点击的标签，右侧保留「⋯」、悬浮／停靠和关闭按钮。拖标签可移动单个栏目，拖顶栏空白处可移动整组。当另一个面板亮起并显示「松开后合并为标签」，松手即可合并。也可点「⋯」选择合并目标，或从左侧图标重新打开已关闭的栏目。
+
+在顶栏点右键可按名称选择面板。拖动时，面板预览会跟随抓取的位置。松手前可按 Esc 取消。
 
 拖停靠面板的分隔线或悬浮窗口的边缘可以继续缩窄。「设置 → 外观与界面 → 默认停靠宽度」可输入 80–1200 个逻辑像素。顶栏空间不足时，可从「⋯」停靠或关闭栏目；最窄时也能从该菜单切换同组标签。
 

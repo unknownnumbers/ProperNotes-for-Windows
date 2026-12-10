@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QPainter>
+#include <QPixmap>
 #include <QRegion>
 #include <QResizeEvent>
 #include <QScopedValueRollback>
@@ -47,6 +48,23 @@ public:
         return m_currentOnly ? currentIndex() : tabAt(point);
     }
 
+    QRect displayedTabRect(int index) const
+    {
+        QRect cell = m_currentOnly ? rect() : tabRect(index);
+        cell.setTop(0);
+        cell.setBottom(height() - 1);
+        return cell;
+    }
+
+    void paintDetachedTab(QPainter& painter) const
+    {
+        painter.fillRect(rect(), palette().brush(QPalette::Base));
+        painter.setFont(font());
+        auto cell = displayedTabRect(currentIndex());
+        cell.moveLeft(0);
+        drawTab(painter, currentIndex(), cell, false);
+    }
+
     QSize minimumSizeHint() const override
     {
         if (m_currentOnly) return {1, headerControlSize(fontMetrics())};
@@ -72,27 +90,28 @@ protected:
         const int hovered = underMouse() ? visibleTabAt(mapFromGlobal(QCursor::pos())) : -1;
         for (int i = 0; i < count(); ++i) {
             if (!isTabVisible(i) || (m_currentOnly && i != currentIndex())) continue;
-            QRect cell = m_currentOnly ? rect() : tabRect(i);
-            cell.setTop(0);
-            cell.setBottom(height() - 1);
-            const auto face = cell.adjusted(1, 2, -1, -2);
-            const bool selected = i == currentIndex();
-            if (selected || i == hovered) {
-                painter.setPen(Qt::NoPen);
-                painter.setBrush(palette().color(selected ? QPalette::Highlight : QPalette::Window));
-                painter.drawRoundedRect(face, 4, 4);
-            }
-            painter.setPen(palette().color(selected ? QPalette::HighlightedText : QPalette::Text));
-            painter.drawText(cell, Qt::AlignCenter, fontMetrics().elidedText(
-                tabText(i), elideMode(), std::max(0, cell.width() - (m_currentOnly ? 2 : 12))));
-            if (selected && hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange)) {
-                painter.setBrush(Qt::NoBrush);
-                painter.setPen(QPen(palette().color(QPalette::Text), 1, Qt::DotLine));
-                painter.drawRoundedRect(face.adjusted(1, 1, -1, -1), 3, 3);
-            }
+            drawTab(painter, i, displayedTabRect(i), i == hovered);
         }
     }
 private:
+    void drawTab(QPainter& painter, int index, const QRect& cell, bool hovered) const
+    {
+        const auto face = cell.adjusted(1, 2, -1, -2);
+        const bool selected = index == currentIndex();
+        if (selected || hovered) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(palette().color(selected ? QPalette::Highlight : QPalette::Window));
+            painter.drawRoundedRect(face, 4, 4);
+        }
+        painter.setPen(palette().color(selected ? QPalette::HighlightedText : QPalette::Text));
+        painter.drawText(cell, Qt::AlignCenter, fontMetrics().elidedText(
+            tabText(index), elideMode(), std::max(0, cell.width() - (m_currentOnly ? 2 : 12))));
+        if (selected && hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange)) {
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(palette().color(QPalette::Text), 1, Qt::DotLine));
+            painter.drawRoundedRect(face.adjusted(1, 1, -1, -1), 3, 3);
+        }
+    }
     bool m_currentOnly = false;
 };
 
@@ -101,6 +120,14 @@ public:
     PanelHeader(NavigationPanels* host, std::function<NavigationPanels::Panel()> currentPanel, QDockWidget* dock)
         : QWidget(dock)
     {
+        // Floating titles belong to separate windows and do not propagate their
+        // context-menu events to the navigation host.
+        setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(this, &QWidget::customContextMenuRequested, this, [this, host](const QPoint& pos) {
+            auto* popup = host->createPopupMenu();
+            popup->setAttribute(Qt::WA_DeleteOnClose);
+            popup->popup(mapToGlobal(pos));
+        });
         auto* row = new QHBoxLayout(this);
         row->setSizeConstraint(QLayout::SetNoConstraint);
         row->setContentsMargins(4, 2, 4, 3);
@@ -147,7 +174,7 @@ public:
         }
         connect(menu->menu(), &QMenu::aboutToShow, this, [this, dock] {
             // createPanelMergeButton repopulates its menu on every opening.
-            if (!m_compact) return;
+            if (!m_compact || tabs->currentIndex() < 0 || !tabs->isTabVisible(tabs->currentIndex())) return;
             auto* popup = menu->menu();
             popup->addSeparator();
             if (m_currentOnly) {
@@ -344,6 +371,27 @@ int NavigationPanels::tabAtGlobal(int group, const QPoint& global) const
     return bar->visibleTabAt(bar->mapFromGlobal(global));
 }
 
+QRect NavigationPanels::displayedTabRect(int group, int tab) const
+{
+    return static_cast<HeaderTabs*>(m_groups[group].bar)->displayedTabRect(tab);
+}
+
+QPixmap NavigationPanels::dragImage(int group) const
+{
+    const auto& g = m_groups[group];
+    QPixmap image = g.dock->grab();
+    if (!m_drag.whole && !image.isNull()) {
+        // The detached panel has just one tab. Paint it at the location it will
+        // occupy when it floats, keeping the press inside that same tab.
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.translate(g.bar->mapTo(g.dock, QPoint()));
+        painter.setClipRect(g.bar->rect());
+        static_cast<HeaderTabs*>(g.bar)->paintDetachedTab(painter);
+    }
+    return image;
+}
+
 void NavigationPanels::clearTabs(int group)
 {
     auto& g = m_groups[group];
@@ -373,13 +421,29 @@ QString NavigationPanels::groupTitle(int group) const
     return names.join(QStringLiteral("、"));
 }
 
-void NavigationPanels::syncGroups()
+void NavigationPanels::syncGroups(bool restoreVisibility)
 {
     if (m_changing) return;
     QScopedValueRollback guard(m_changing, true);
     for (int i = 0; i < Count; ++i) {
         auto& g = m_groups[i];
-        g.dock->setWindowTitle(groupTitle(i));
+        const QString title = groupTitle(i);
+        g.dock->setWindowTitle(title);
+        // Empty carriers stay registered so they can accept a future split. Qt
+        // can show one independently of our tabs, including via an old layout.
+        if (title.isEmpty()) {
+            if (!g.dock->isHidden()) g.dock->hide();
+            continue;
+        }
+        const Panel current = currentPanel(i);
+        if (current == Count || !m_open[current]) {
+            for (int tab = 0; tab < g.bar->count(); ++tab) {
+                if (!g.bar->isTabVisible(tab)) continue;
+                selectPanel(i, panelAt(i, tab));
+                break;
+            }
+        }
+        if (restoreVisibility && g.dock->isHidden()) g.dock->show();
     }
     for (int i = 0; i < Count; ++i) {
         const int group = groupOf(Panel(i));
@@ -487,13 +551,13 @@ int NavigationPanels::takeAsGroup(Panel panel, bool whole)
     return -1;
 }
 
-void NavigationPanels::reposition(QDockWidget* dock, QPoint pos, QSize size)
+void NavigationPanels::reposition(QDockWidget* dock, QPoint pos, QSize size, bool pointerAnchored)
 {
     if (!dock->isFloating()) dock->setFloating(true);
     auto* screen = QGuiApplication::screenAt(pos + QPoint(20, 12));
     if (!screen) screen = QGuiApplication::screenAt(QCursor::pos());
     if (!screen) screen = dock->screen();
-    if (screen) {
+    if (screen && !pointerAnchored) {
         const QRect work = screen->availableGeometry();
         size = size.boundedTo(work.size());
         // Keep both ends of the header reachable when a saved monitor disappears.
@@ -501,8 +565,11 @@ void NavigationPanels::reposition(QDockWidget* dock, QPoint pos, QSize size)
         pos.setY(std::clamp(pos.y(), work.top(), std::max(work.top(), work.bottom() - 35)));
     }
     dock->resize(size);
-    dock->move(pos);
     dock->show();
+    // A dragged preview is positioned by its client origin. QWidget::move on a
+    // top-level widget takes its frame origin, including any native border.
+    if (pointerAnchored) pos -= dock->mapToGlobal(QPoint()) - dock->frameGeometry().topLeft();
+    dock->move(pos);
     dock->raise();
 }
 

@@ -82,9 +82,7 @@ bool NavigationPanels::restoreGroups(const QByteArray& state)
         if (current >= 0 && current < Count && m_open[current])
             selectPanel(g, Panel(current));
     }
-    if (!restoreState(docks, LayoutVersion)) return false;
-    for (int g = 0; g < Count; ++g) m_groups[g].dock->setVisible(!groupTitle(g).isEmpty());
-    return true;
+    return restoreState(docks, LayoutVersion);
 }
 
 bool NavigationPanels::restoreLegacy(const QByteArray& state)
@@ -177,7 +175,6 @@ bool NavigationPanels::restoreLegacy(const QByteArray& state)
         for (int t = 0; t < groups[p].size(); ++t)
             group.bar->moveTab(tabIndex(p, Panel(groups[p][t])), t);
         if (m_open[selected[p]]) selectPanel(p, Panel(selected[p]));
-        group.dock->setVisible(!groupTitle(p).isEmpty());
     }
     return true;
 }
@@ -191,6 +188,8 @@ void NavigationPanels::restoreLayout(const QByteArray& state, bool visible, int 
         if (!restored) { resetLayout(); setDockWidths(defaultWidth); }
         if (anyOpen() != visible) setAllOpen(visible);
     }
-    syncGroups();
+    // Qt stores carrier visibility separately from the real panels' open
+    // flags. Preserve the restored geometry but let the real tabs decide this.
+    syncGroups(true);
 }
 }

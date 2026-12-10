@@ -6,6 +6,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QPixmap>
 #include <QRegion>
 #include <QScopedValueRollback>
 #include <QStackedWidget>
@@ -26,6 +27,15 @@ QRect edgeRect(QRect rect, Qt::DockWidgetArea edge, int size)
     if (edge == Qt::TopDockWidgetArea) rect.setHeight(size);
     if (edge == Qt::BottomDockWidgetArea) rect.setTop(rect.bottom() - size + 1);
     return rect;
+}
+
+QLabel* dragOverlay(QWidget* parent)
+{
+    auto* label = new QLabel(parent, Qt::ToolTip | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint |
+                                      Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus);
+    label->setAttribute(Qt::WA_ShowWithoutActivating);
+    label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    return label;
 }
 }
 
@@ -130,19 +140,65 @@ void NavigationPanels::updatePreview(const Destination& target)
     }
 }
 
+void NavigationPanels::beginDragFeedback(const QPoint& pos)
+{
+    const int origin = groupOf(m_drag.source);
+    auto* dock = m_groups[origin].dock;
+    if (!m_dragImage) {
+        m_dragImage = dragOverlay(this);
+        m_dragImage->setStyleSheet(QStringLiteral("QLabel{border:0;margin:0;padding:0;}"));
+        m_dragImage->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        m_dragImage->setWindowOpacity(0.64);
+    }
+    m_dragImage->setPixmap(dragImage(origin));
+    m_dragImage->setFixedSize(dock->size());
+    // Keep a hole at the grab point as well as native input transparency:
+    // widgetAt() must see the destination through this top-level window.
+    const QRect cursorHole(m_drag.offset - QPoint(4, 4), QSize(9, 9));
+    m_dragImage->setMask(QRegion(m_dragImage->rect()).subtracted(cursorHole));
+    if (m_drag.whole && dock->isFloating()) {
+        // Remove the old window from painting and hit testing without hiding
+        // its grabbed title widget or changing the saved layout.
+        m_drag.maskedOrigin = dock;
+        m_drag.savedMask = dock->mask();
+        dock->setMask(QRegion(-2, -2, 1, 1));
+    }
+    m_dragImage->move(pos - m_drag.offset);
+    m_dragImage->show();
+    if (!m_dragHint) {
+        m_dragHint = dragOverlay(this);
+        m_dragHint->setTextFormat(Qt::PlainText);
+        m_dragHint->setAlignment(Qt::AlignCenter);
+        m_dragHint->setStyleSheet(QStringLiteral("QLabel{background:#133c63;color:white;border:1px solid #9ad6ff;"
+                                               "border-radius:4px;padding:5px 8px;}"));
+    }
+    updatePreview(destinationAt(pos));
+    m_dragHint->move(pos + QPoint(18, 20));
+    m_dragHint->show();
+    m_dragHint->raise();
+}
+
 void NavigationPanels::stopDrag()
 {
-    auto* handle = m_drag.handle;
+    const auto drag = m_drag;
     m_drag = {};
     if (m_preview) m_preview->hide();
     if (m_dragHint) m_dragHint->hide();
-    if (handle && QWidget::mouseGrabber() == handle) handle->releaseMouse();
+    if (m_dragImage) {
+        m_dragImage->hide();
+        m_dragImage->clear();
+    }
+    if (drag.maskedOrigin) {
+        if (drag.savedMask.isEmpty()) drag.maskedOrigin->clearMask();
+        else drag.maskedOrigin->setMask(drag.savedMask);
+    }
+    if (drag.handle && QWidget::mouseGrabber() == drag.handle) drag.handle->releaseMouse();
 }
 
 void NavigationPanels::place(int group, const Destination& target, QPoint topLeft, QSize size)
 {
     auto* dock = m_groups[group].dock;
-    if (target.type == Drop::None) { reposition(dock, topLeft, size); return; }
+    if (target.type == Drop::None) { reposition(dock, topLeft, size, true); return; }
     if (dock->isFloating()) dock->setFloating(false);
     if (target.type == Drop::AtEdge) {
         removeDockWidget(dock);
@@ -164,6 +220,7 @@ void NavigationPanels::place(int group, const Destination& target, QPoint topLef
 void NavigationPanels::dropAt(const QPoint& pos)
 {
     const auto drag = m_drag;
+    if (drag.moving) m_dragImage->move(pos - drag.offset);
     const Destination target = destinationAt(pos);
     stopDrag();
     // A drop is committed only when its destination agrees with the last visible cue.
@@ -217,19 +274,9 @@ bool NavigationPanels::dragEvent(QObject* watched, QEvent* event)
         if (!m_drag.moving && (pos - m_drag.pressed).manhattanLength() < QApplication::startDragDistance()) return true;
         if (!m_drag.moving) {
             m_drag.moving = true;
-            if (!m_dragHint) {
-                m_dragHint = new QLabel(this, Qt::ToolTip | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus);
-                m_dragHint->setAttribute(Qt::WA_ShowWithoutActivating);
-                m_dragHint->setAttribute(Qt::WA_TransparentForMouseEvents);
-                m_dragHint->setTextFormat(Qt::PlainText);
-                m_dragHint->setAlignment(Qt::AlignCenter);
-                m_dragHint->setStyleSheet(QStringLiteral("QLabel{background:#133c63;color:white;border:1px solid #9ad6ff;"
-                                                       "border-radius:4px;padding:5px 8px;}"));
-            }
-            updatePreview(destinationAt(pos));
-            m_dragHint->move(pos + QPoint(18, 20));
-            m_dragHint->show();
+            beginDragFeedback(pos);
         } else {
+            m_dragImage->move(pos - m_drag.offset);
             const auto target = destinationAt(pos);
             if (target != m_drag.target) updatePreview(target);
             m_dragHint->move(pos + QPoint(18, 20));
@@ -254,6 +301,7 @@ bool NavigationPanels::dragEvent(QObject* watched, QEvent* event)
         for (auto* child = g.header->childAt(local); child && child != g.header; child = child->parentWidget())
             if (qobject_cast<QAbstractButton*>(child)) return true;
         const int index = tabAtGlobal(i, pos);
+        const int tabLeft = index >= 0 ? displayedTabRect(i, index).left() : 0;
         bool whole = true;
         if (index >= 0) {
             selectPanel(i, panelAt(i, index));
@@ -274,6 +322,7 @@ bool NavigationPanels::dragEvent(QObject* watched, QEvent* event)
         m_drag.whole = whole;
         m_drag.pressed = pos;
         m_drag.offset = pos - g.dock->mapToGlobal(QPoint());
+        if (!whole) m_drag.offset.rx() -= tabLeft;
         m_drag.handle->grabMouse(Qt::ClosedHandCursor);
         return true;
     }
