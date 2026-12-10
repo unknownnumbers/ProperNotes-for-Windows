@@ -403,8 +403,9 @@ void MainWindow::persistPreferences(AppPreferenceValues values, bool migrate, bo
                 window->showError(window->m_preferencesWarning);
             else if (!result.migrationWarning.isEmpty())
                 window->showError(QStringLiteral("设置已保存，新旧目录均保留在管理列表。\n") + result.migrationWarning);
-            if (std::exchange(window->m_closeAfterPreferences, false))
-                window->close();
+            if (std::exchange(window->m_closeAfterPreferences, false)) {
+                if (result.ok) window->close();
+            }
             else if (window->m_liveFavorite->queuedBar && window->m_preferencesWritable) {
                 auto values = window->m_preferences;
                 values.favoritesBar = *window->m_liveFavorite->queuedBar;
@@ -1168,7 +1169,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         event->ignore();
         return;
     }
-    if (m_fileBusy || m_rendering || m_backupBusy || m_preferencesBusy || m_workspaceLoading || m_settingsDialog || m_thumbnailBrowser) {
+    if (m_fileBusy || m_rendering || m_backupBusy || m_workspaceLoading || m_settingsDialog || m_thumbnailBrowser) {
         event->ignore();
         statusBar()->showMessage(QStringLiteral("PDF 正在处理，请完成后再关闭。"));
         return;

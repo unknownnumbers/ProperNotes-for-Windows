@@ -24,7 +24,7 @@ namespace {
 constexpr qint64 MaximumSettingsBytes = 256 * 1024;
 constexpr int MaximumRoots = 32;
 constexpr int FullProfileSchemaVersion = 18;
-constexpr int SettingsSchemaVersion = 21;
+constexpr int SettingsSchemaVersion = 22;
 constexpr qsizetype MaximumNavigationLayoutBytes = 16 * 1024;
 constexpr int MaximumSeedSources = 64;
 
@@ -343,6 +343,14 @@ bool AppPreferences::parseValues(const QByteArray& bytes, AppPreferenceValues& v
             !integer(percent, MinBookmarkZoomPercent, MaxBookmarkZoomPercent))
             return fail(error, QStringLiteral("目录书签的缩放设置无效，原设置文件保留。"));
         candidate.bookmarkZoom = {useDefault.toBool(), BookmarkZoomMode(mode.toInt()), percent.toInt(), includeFitPage.toBool()};
+        // Schema 21 also serialized its factory zoom when saving unrelated settings.
+        // Upgrade only that combination. The separate /Fit opt-in is independent.
+        auto& bookmark = candidate.bookmarkZoom;
+        if (schemaVersion == 21 && !bookmark.useDefault &&
+            bookmark.mode == BookmarkZoomMode::Percentage && bookmark.percent == 100) {
+            bookmark.useDefault = true;
+            bookmark.mode = BookmarkZoomMode::FitPage;
+        }
     }
     if (schemaVersion >= 20) {
         const auto layout = root.value(QStringLiteral("navigationLayout"));
@@ -550,6 +558,8 @@ bool AppPreferences::save(const AppPreferenceValues& requested)
         return fail(&m_error, QStringLiteral("当前设置文件只读或尚未读取，未覆盖它。请保留并检查原设置文件。"));
     AppPreferenceValues candidate = requested;
     candidate.backupDirectory = normalizeDirectory(candidate.backupDirectory);
+    candidate.favoritesBar.geometry.setWidth(candidate.favoritesBar.verticalThickness);
+    candidate.favoritesBar.horizontalGeometry.setHeight(candidate.favoritesBar.horizontalThickness);
     for (QString& directory : candidate.backupDirectories)
         directory = normalizeDirectory(directory);
     if (!validate(candidate, &m_error))

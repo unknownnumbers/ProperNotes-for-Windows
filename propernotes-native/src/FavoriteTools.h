@@ -27,6 +27,10 @@ struct FavoriteTool {
     bool lassoSelection = false;
 };
 
+inline constexpr int MinFavoritesBarThickness = 48;
+inline constexpr int DefaultFavoritesBarThickness = 80;
+inline constexpr int MaxFavoritesBarThickness = 160;
+
 struct FavoritesBarPreferences {
     bool visible = true;
     bool collapsed = false;
@@ -35,7 +39,8 @@ struct FavoritesBarPreferences {
     bool floating = true;
     // Legacy position fallback and desired floating size. Docking and a small
     // viewport never replace the desired height with a clipped layout height.
-    QRect geometry = QRect(100000, 72, 80, 420);
+    int verticalThickness = DefaultFavoritesBarThickness;
+    QRect geometry = QRect(100000, 72, DefaultFavoritesBarThickness, 420);
     // Floating placement is independent of docking side. Before migration the
     // viewport resolves geometry's old pixel position into an edge and ratio.
     QString floatingAnchor = QStringLiteral("right");
@@ -44,7 +49,8 @@ struct FavoritesBarPreferences {
     bool floatingPositionInitialized = false;
     // Horizontal placement has its own desired width and top/bottom anchor.
     // Switching orientation must not overwrite the other orientation's memory.
-    QRect horizontalGeometry = QRect(72, 84, 420, 80);
+    int horizontalThickness = DefaultFavoritesBarThickness;
+    QRect horizontalGeometry = QRect(72, 84, 420, DefaultFavoritesBarThickness);
     QString horizontalAnchor = QStringLiteral("top");
     int horizontalEdgeOffset = 84;
     qreal horizontalRatio = 0.5;

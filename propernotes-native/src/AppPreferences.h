@@ -25,8 +25,8 @@ inline constexpr int MaxBookmarkZoomPercent = 400;
 enum class BookmarkZoomMode { Percentage = 0, FitPage = 1, FitWidth = 2, FitHeight = 3 };
 
 struct BookmarkZoomPreferences {
-    bool useDefault = false;
-    BookmarkZoomMode mode = BookmarkZoomMode::Percentage;
+    bool useDefault = true;
+    BookmarkZoomMode mode = BookmarkZoomMode::FitPage;
     int percent = 100;
     bool includeFitPage = false;
 };

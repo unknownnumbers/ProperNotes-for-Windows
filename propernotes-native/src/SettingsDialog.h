@@ -70,6 +70,8 @@ private:
     QCheckBox* m_favoritesVisible = nullptr;
     QCheckBox* m_favoritesPinned = nullptr;
     QComboBox* m_favoritesOrientation = nullptr;
+    QSpinBox* m_verticalBarWidth = nullptr;
+    QSpinBox* m_horizontalBarHeight = nullptr;
     QComboBox* m_layoutMode = nullptr;
     QComboBox* m_defaultPaperStyle = nullptr;
     QComboBox* m_bookmarkZoomPolicy = nullptr;

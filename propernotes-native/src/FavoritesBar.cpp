@@ -36,10 +36,13 @@
 #include <algorithm>
 #include <cstdlib>
 #include <functional>
+#include <utility>
 
 namespace propernotes {
 namespace {
 constexpr int MoveHandle=0, TopHandle=1, BottomHandle=2;
+constexpr int CrossStartHandle=3, CrossEndHandle=4;
+bool crossHandle(int kind) { return kind == CrossStartHandle || kind == CrossEndHandle; }
 constexpr int ResizeEdgeHeight=10;
 constexpr int DockSnapDistance=24;
 
@@ -197,7 +200,7 @@ FavoritesBar::FavoritesBar(QWidget* parent):QWidget(parent),m_viewport(parent)
 {
     setObjectName(QStringLiteral("propernotesFavoritesBar"));setAttribute(Qt::WA_StyledBackground);setAutoFillBackground(true);
     setStyleSheet(QStringLiteral("QWidget#propernotesFavoritesBar{border:1px solid palette(mid);border-radius:12px;background:palette(window);} QToolButton{border:0;border-radius:7px;padding:0;} QToolButton:hover{background:palette(alternate-base);} QToolButton:checked{background:palette(highlight);}"));
-    setFixedWidth(80);auto* layout=new QBoxLayout(QBoxLayout::TopToBottom,this);layout->setSizeConstraint(QLayout::SetNoConstraint);layout->setContentsMargins(8,ResizeEdgeHeight,8,ResizeEdgeHeight);layout->setSpacing(2);
+    auto* layout=new QBoxLayout(QBoxLayout::TopToBottom,this);layout->setSizeConstraint(QLayout::SetNoConstraint);
     auto handle=[this,layout](int kind,const QString& label,const QString& icon){auto* b=new GeometryHandle([this,kind](int phase,const QPointF& point){handleGesture(kind,phase,point);},[this,kind](int key,bool fast){keyboardGeometry(kind,key,fast);},this);b->setToolTip(label);b->setAccessibleName(label);b->setIcon(uiIcon(icon,palette()));configureReaderIconButton(b);b->setCursor(kind==MoveHandle?Qt::SizeAllCursor:Qt::SizeVerCursor);layout->addWidget(b,0,Qt::AlignHCenter);return b;};
     // Resize zones belong to the border, not to the list of toolbar buttons.
     auto edge=[this](int kind,const QString& label){
@@ -211,15 +214,17 @@ FavoritesBar::FavoritesBar(QWidget* parent):QWidget(parent),m_viewport(parent)
         return b;
     };
     m_topResize=edge(TopHandle,QStringLiteral("拖动工具栏上边缘调整高度，或使用上下方向键"));
+    m_crossStart=edge(CrossStartHandle,QStringLiteral("调整工具栏粗细"));
+    m_crossEnd=edge(CrossEndHandle,QStringLiteral("调整工具栏粗细"));
     auto button=[this,layout](const QString& label,const QString& icon){auto* b=new QToolButton(this);b->setAutoRaise(true);configureReaderIconButton(b);b->setIcon(uiIcon(icon,palette()));b->setToolTip(label);b->setAccessibleName(label);layout->addWidget(b,0,Qt::AlignHCenter);return b;};
     m_pan=button(QStringLiteral("平移"),QStringLiteral("hand"));m_pan->setCheckable(true);
     m_select=button(QStringLiteral("矩形框选／移动（右键切换选择方式）"),QStringLiteral("select"));
     m_select->setCheckable(true);
     m_select->setContextMenuPolicy(Qt::CustomContextMenu);
     m_selectMore=button(QStringLiteral("批注选择方式和选项"),QStringLiteral("ellipsis"));m_selectMore->hide();
-    auto separator=[this,layout]{auto* line=new QFrame(this);line->setFrameShape(QFrame::HLine);line->setFixedHeight(8);m_separators.append(line);layout->addWidget(line);};separator();
+    auto separator=[this,layout]{auto* line=new QFrame(this);m_separators.append(line);layout->addWidget(line);};separator();
     m_scroll=new QScrollArea(this);m_scroll->setObjectName(QStringLiteral("favoritesScroll"));m_scroll->setWidgetResizable(true);m_scroll->setFrameShape(QFrame::NoFrame);m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);m_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);m_scroll->setMinimumHeight(0);m_scroll->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Expanding);
-    m_entries=new QWidget;m_entriesLayout=new QBoxLayout(QBoxLayout::TopToBottom,m_entries);m_entriesLayout->setContentsMargins(0,2,0,2);m_entriesLayout->setSpacing(2);m_scroll->setWidget(m_entries);m_scroll->viewport()->installEventFilter(this);QScroller::grabGesture(m_scroll->viewport(),QScroller::TouchGesture);layout->addWidget(m_scroll,1);separator();
+    m_entries=new QWidget;m_entriesLayout=new QBoxLayout(QBoxLayout::TopToBottom,m_entries);m_scroll->setWidget(m_entries);m_scroll->viewport()->installEventFilter(this);QScroller::grabGesture(m_scroll->viewport(),QScroller::TouchGesture);layout->addWidget(m_scroll,1);separator();
     m_add=button(QStringLiteral("工具与选项：加入工具栏或使用"),QStringLiteral("plus"));m_move=handle(MoveHandle,QStringLiteral("移动工具栏，或使用方向键"),QStringLiteral("move"));
     m_bottomResize=edge(BottomHandle,QStringLiteral("拖动工具栏下边缘调整高度，或使用上下方向键"));
     connect(m_pan,&QToolButton::clicked,this,[this]{if(m_activationEnabled)Q_EMIT fixedToolRequested(InkCanvas::Tool::Pan);});
@@ -236,10 +241,11 @@ FavoritesBar::FavoritesBar(QWidget* parent):QWidget(parent),m_viewport(parent)
     m_avoidanceTimer.setSingleShot(true);m_avoidanceTimer.setInterval(0);
     connect(&m_avoidanceTimer,&QTimer::timeout,this,[this]{
         if(m_hostClosing)return;
+        if(m_gesture && crossHandle(m_gesture->kind) && !m_floating)return;
         if(m_gesture)handleGesture(m_gesture->kind,3,m_gesture->origin);
         constrainGeometry();
     });
-    parent->installEventFilter(this);qApp->installEventFilter(this);setContextMenuPolicy(Qt::CustomContextMenu);connect(this,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){showMenu(mapToGlobal(point));});resize(80,420);syncPlacementControls();rebuild();syncVisibility();
+    parent->installEventFilter(this);qApp->installEventFilter(this);setContextMenuPolicy(Qt::CustomContextMenu);connect(this,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){showMenu(mapToGlobal(point));});resize(DefaultFavoritesBarThickness,420);syncPlacementControls();rebuild();syncVisibility();
 }
 void FavoritesBar::setDockHosts(QWidget* viewport,QWidget* leftHost,QWidget* rightHost,QWidget* topHost,QWidget* bottomHost)
 {
@@ -324,35 +330,83 @@ void FavoritesBar::setPinned(bool pinned)
 void FavoritesBar::syncPlacementControls()
 {
     const bool unlocked=!m_preferences.pinned;m_move->setVisible(unlocked);m_topResize->setVisible(unlocked&&m_floating);m_bottomResize->setVisible(unlocked&&m_floating);m_move->setEnabled(m_writable);m_topResize->setEnabled(m_writable);m_bottomResize->setEnabled(m_writable);m_add->setEnabled(m_activationEnabled||m_writable);
-    if(m_horizontal){setMinimumWidth(0);setMaximumWidth(QWIDGETSIZE_MAX);setFixedHeight(80);}
-    else{setMinimumHeight(0);setMaximumHeight(QWIDGETSIZE_MAX);setFixedWidth(80);}
+    if(m_horizontal){setMinimumWidth(0);setMaximumWidth(QWIDGETSIZE_MAX);}
+    else{setMinimumHeight(0);setMaximumHeight(QWIDGETSIZE_MAX);}
     if(auto* column=qobject_cast<QBoxLayout*>(layout())){
         column->setDirection(m_horizontal?QBoxLayout::LeftToRight:QBoxLayout::TopToBottom);
-        const int margin=unlocked&&m_floating?ResizeEdgeHeight:6;
-        if(m_horizontal)column->setContentsMargins(margin,8,margin,8);
-        else column->setContentsMargins(8,margin,8,margin);
         for(int index=0;index<column->count();++index)if(auto* button=qobject_cast<QToolButton*>(column->itemAt(index)->widget()))
             column->setAlignment(button,m_horizontal?Qt::AlignVCenter:Qt::AlignHCenter);
     }
     for(auto* separator:m_separators){
         separator->setMinimumSize(0,0);separator->setMaximumSize(QWIDGETSIZE_MAX,QWIDGETSIZE_MAX);
         separator->setFrameShape(m_horizontal?QFrame::VLine:QFrame::HLine);
-        if(m_horizontal)separator->setFixedWidth(8);else separator->setFixedHeight(8);
     }
     m_entriesLayout->setDirection(m_horizontal?QBoxLayout::LeftToRight:QBoxLayout::TopToBottom);
     m_scroll->setSizePolicy(m_horizontal?QSizePolicy::Expanding:QSizePolicy::Preferred,
         m_horizontal?QSizePolicy::Preferred:QSizePolicy::Expanding);
-    m_entriesLayout->setContentsMargins(m_horizontal?2:0,m_horizontal?0:2,m_horizontal?2:0,m_horizontal?0:2);
     m_topResize->setCursor(m_horizontal?Qt::SizeHorCursor:Qt::SizeVerCursor);
     m_bottomResize->setCursor(m_horizontal?Qt::SizeHorCursor:Qt::SizeVerCursor);
     m_topResize->setToolTip(m_horizontal?QStringLiteral("拖动工具栏左边缘调整长度，或使用左右方向键"):QStringLiteral("拖动工具栏上边缘调整高度，或使用上下方向键"));
     m_bottomResize->setToolTip(m_horizontal?QStringLiteral("拖动工具栏右边缘调整长度，或使用左右方向键"):QStringLiteral("拖动工具栏下边缘调整高度，或使用上下方向键"));
     m_topResize->setAccessibleName(m_topResize->toolTip());m_bottomResize->setAccessibleName(m_bottomResize->toolTip());
+    applyToolMetrics();
     placeResizeEdges();
+}
+void FavoritesBar::applyToolMetrics()
+{
+    const int extent = thickness();
+    if (m_horizontal) setFixedHeight(extent);
+    else setFixedWidth(extent);
+    // The 80-DIP default uses a 44-DIP control and a 24-DIP vector symbol.
+    const auto scaled = [extent](int value) { return qRound(value * extent / qreal(DefaultFavoritesBarThickness)); };
+    const int crossMargin = scaled(8);
+    const int endMargin = !m_preferences.pinned && m_floating ? ResizeEdgeHeight : scaled(6);
+    const int gap = std::max(1, scaled(2));
+    auto* column = static_cast<QBoxLayout*>(layout());
+    if (m_horizontal) column->setContentsMargins(endMargin, crossMargin, endMargin, crossMargin);
+    else column->setContentsMargins(crossMargin, endMargin, crossMargin, endMargin);
+    column->setSpacing(gap);
+    m_entriesLayout->setSpacing(gap);
+    if (m_horizontal) m_entriesLayout->setContentsMargins(gap, 0, gap, 0);
+    else m_entriesLayout->setContentsMargins(0, gap, 0, gap);
+    for (auto* separator : m_separators) {
+        if (m_horizontal) separator->setFixedWidth(scaled(8));
+        else separator->setFixedHeight(scaled(8));
+    }
+    const int buttonEdge = std::max(32, scaled(ReaderButtonSize));
+    const int favoriteEdge = std::max(36, scaled(52));
+    const int glyph = std::max(16, scaled(ReaderGlyphSize));
+    const auto sizeButton = [glyph](QToolButton* button, int edge) {
+        const QSize size(edge, edge);
+        if (button->minimumSize() != size || button->maximumSize() != size) button->setFixedSize(size);
+        if (button->iconSize() != QSize(glyph, glyph)) button->setIconSize(QSize(glyph, glyph));
+    };
+    for (auto* button : {m_pan, m_select, m_selectMore, m_add, m_move}) sizeButton(button, buttonEdge);
+    for (auto* button : std::as_const(m_moreButtons)) sizeButton(button, buttonEdge);
+    for (auto* button : std::as_const(m_buttons)) sizeButton(button, favoriteEdge);
+    auto* bar = m_horizontal ? m_scroll->horizontalScrollBar() : m_scroll->verticalScrollBar();
+    bar->setSingleStep(favoriteEdge + gap);
 }
 void FavoritesBar::placeResizeEdges()
 {
-    if(!m_topResize||!m_bottomResize)return;
+    if(!m_topResize||!m_bottomResize||!m_crossStart||!m_crossEnd)return;
+    const bool unlocked=!m_preferences.pinned;
+    m_crossStart->setVisible(unlocked && (m_floating || m_side==trailingSide()));
+    m_crossEnd->setVisible(unlocked && (m_floating || m_side==leadingSide()));
+    const int grip=std::clamp(thickness()/12,4,10);
+    // Corners belong to length handles when floating; the remaining rim adjusts thickness.
+    const int inset=m_floating?ResizeEdgeHeight:0;
+    const int span=std::max(0,(m_horizontal?width():height())-2*inset);
+    m_crossStart->setGeometry(axisRect(QRect(0,inset,grip,span)));
+    m_crossEnd->setGeometry(axisRect(QRect(thickness()-grip,inset,grip,span)));
+    for(auto* edge : {m_crossStart,m_crossEnd}){
+        edge->setEnabled(m_writable);
+        edge->setCursor(m_horizontal?Qt::SizeVerCursor:Qt::SizeHorCursor);
+        const QString label=m_horizontal?QStringLiteral("拖动边缘调整工具栏高度和图标大小"):
+            QStringLiteral("拖动边缘调整工具栏宽度和图标大小");
+        edge->setToolTip(label); edge->setAccessibleName(label);
+        edge->raise();
+    }
     if(m_horizontal){m_topResize->setGeometry(0,0,ResizeEdgeHeight,height());m_bottomResize->setGeometry(std::max(0,width()-ResizeEdgeHeight),0,ResizeEdgeHeight,height());}
     else{m_topResize->setGeometry(0,0,width(),ResizeEdgeHeight);m_bottomResize->setGeometry(0,std::max(0,height()-ResizeEdgeHeight),width(),ResizeEdgeHeight);}
     m_topResize->raise();m_bottomResize->raise();
@@ -360,10 +414,10 @@ void FavoritesBar::placeResizeEdges()
 void FavoritesBar::rebuild()
 {
     const int scroll=(m_horizontal?m_scroll->horizontalScrollBar():m_scroll->verticalScrollBar())->value();m_buttons.clear();m_moreButtons.clear();while(auto* item=m_entriesLayout->takeAt(0)){if(auto* widget=item->widget()){widget->hide();widget->deleteLater();}delete item;}
-    for(const auto& favorite:m_favorites){auto* row=new QWidget(m_entries);auto* layout=new QBoxLayout(m_horizontal?QBoxLayout::LeftToRight:QBoxLayout::TopToBottom,row);layout->setContentsMargins(0,0,0,0);layout->setSpacing(0);auto* button=new QToolButton(row);button->setAutoRaise(true);configureFavoriteButton(button,favorite);button->setCheckable(true);button->setEnabled(m_activationEnabled);button->setToolTip(tooltip(favoriteDescription(favorite)));button->setAccessibleName(favoriteDescription(favorite));layout->addWidget(button,0,m_horizontal?Qt::AlignVCenter:Qt::AlignHCenter);m_buttons.insert(favorite.id,button);
+    for(const auto& favorite:m_favorites){auto* row=new QWidget(m_entries);auto* layout=new QBoxLayout(m_horizontal?QBoxLayout::LeftToRight:QBoxLayout::TopToBottom,row);layout->setContentsMargins(0,0,0,0);layout->setSpacing(0);auto* button=createFavoriteButton(favorite,row);button->setCheckable(true);button->setEnabled(m_activationEnabled);button->setToolTip(tooltip(favoriteDescription(favorite)));button->setAccessibleName(favoriteDescription(favorite));layout->addWidget(button,0,m_horizontal?Qt::AlignVCenter:Qt::AlignHCenter);m_buttons.insert(favorite.id,button);
         auto* more=new QToolButton(row);more->setAutoRaise(true);configureReaderIconButton(more);more->setIcon(uiIcon(QStringLiteral("ellipsis"),palette()));more->setToolTip(QStringLiteral("此收藏工具的选项"));more->setAccessibleName(more->toolTip());layout->addWidget(more,0,m_horizontal?Qt::AlignVCenter:Qt::AlignHCenter);m_moreButtons.insert(favorite.id,more);m_entriesLayout->addWidget(row);
         connect(button,&QToolButton::clicked,this,[this,id=favorite.id]{const int index=indexOf(id);if(index>=0&&m_activationEnabled){const auto favorite=m_favorites[index];Q_EMIT activated(favorite);}});connect(more,&QToolButton::clicked,this,[this,id=favorite.id]{editFavorite(id);});button->setContextMenuPolicy(Qt::CustomContextMenu);connect(button,&QWidget::customContextMenuRequested,this,[this,button,id=favorite.id](const QPoint& point){showMenu(button->mapToGlobal(point),id);});}
-    m_entriesLayout->addStretch();setActiveFavoriteId(m_activeId);
+    m_entriesLayout->addStretch();applyToolMetrics();setActiveFavoriteId(m_activeId);
     const QUuid reveal=m_revealId;const bool horizontal=m_horizontal;m_revealId={};QTimer::singleShot(0,this,[this,scroll,reveal,horizontal]{if(horizontal!=m_horizontal)return;(m_horizontal?m_scroll->horizontalScrollBar():m_scroll->verticalScrollBar())->setValue(scroll);if(m_buttons.contains(reveal))m_scroll->ensureWidgetVisible(m_buttons.value(reveal)->parentWidget(),0,0);});
 }
 int FavoritesBar::indexOf(const QUuid& id)const{for(int i=0;i<m_favorites.size();++i)if(m_favorites[i].id==id)return i;return -1;}
@@ -424,11 +478,13 @@ void FavoritesBar::setBarPreferences(const FavoritesBarPreferences& preferences,
     // Tool activation reapplies the stored preferences. Keep a lazy migration
     // or a queued user move when the incoming persisted placement is unchanged.
     const bool samePlacement=preferences.geometry==m_preferences.geometry
+        &&preferences.verticalThickness==m_preferences.verticalThickness
         &&preferences.floatingAnchor==m_preferences.floatingAnchor
         &&preferences.floatingEdgeOffset==m_preferences.floatingEdgeOffset
         &&preferences.floatingVerticalRatio==m_preferences.floatingVerticalRatio
         &&preferences.floatingPositionInitialized==m_preferences.floatingPositionInitialized;
     const bool sameHorizontal=preferences.horizontalGeometry==m_preferences.horizontalGeometry
+        &&preferences.horizontalThickness==m_preferences.horizontalThickness
         &&preferences.horizontalAnchor==m_preferences.horizontalAnchor
         &&preferences.horizontalEdgeOffset==m_preferences.horizontalEdgeOffset
         &&preferences.horizontalRatio==m_preferences.horizontalRatio
@@ -439,10 +495,10 @@ void FavoritesBar::setBarPreferences(const FavoritesBarPreferences& preferences,
     const bool floating=keepPending?m_floating:preferences.floating;
     const QString side=keepPending?m_side:preferences.side;
     if(forcePlacement||!samePlacement||!m_verticalPlacement.initialized)
-        m_verticalPlacement={QRect(preferences.geometry.topLeft(),QSize(80,preferences.geometry.height())),preferences.floatingAnchor,
+        m_verticalPlacement={QRect(preferences.geometry.topLeft(),QSize(preferences.verticalThickness,preferences.geometry.height())),preferences.floatingAnchor,
             preferences.floatingEdgeOffset,preferences.floatingVerticalRatio,preferences.floatingPositionInitialized};
     if(forcePlacement||!sameHorizontal||!m_horizontalPlacement.initialized)
-        m_horizontalPlacement={QRect(preferences.horizontalGeometry.topLeft(),QSize(preferences.horizontalGeometry.width(),80)),preferences.horizontalAnchor,
+        m_horizontalPlacement={QRect(preferences.horizontalGeometry.topLeft(),QSize(preferences.horizontalGeometry.width(),preferences.horizontalThickness)),preferences.horizontalAnchor,
             preferences.horizontalEdgeOffset,preferences.horizontalRatio,preferences.horizontalPositionInitialized};
     const bool horizontal=preferences.orientation==QStringLiteral("horizontal");
     const bool orientationChanged=m_horizontal!=horizontal;m_horizontal=horizontal;
@@ -500,6 +556,8 @@ void FavoritesBar::requestDockPlacement(const QString& side)
 void FavoritesBar::syncDockHosts()
 {
     const bool visible=requestedVisible()&&!m_hostClosing;
+    for(const auto& host : {m_leftHost,m_rightHost}) if(host)host->setFixedWidth(m_verticalPlacement.geometry.width());
+    for(const auto& host : {m_topHost,m_bottomHost}) if(host)host->setFixedHeight(m_horizontalPlacement.geometry.height());
     if(m_leftHost)m_leftHost->setVisible(visible&&!m_floating&&m_side==QStringLiteral("left"));
     if(m_rightHost)m_rightHost->setVisible(visible&&!m_floating&&m_side==QStringLiteral("right"));
     if(m_topHost)m_topHost->setVisible(visible&&!m_floating&&m_side==QStringLiteral("top"));
@@ -516,7 +574,7 @@ int FavoritesBar::minimumPaletteHeight()const
     const auto* column=qobject_cast<QBoxLayout*>(layout());
     if(!column)return 160;
     const auto margins=column->contentsMargins();
-    int height=(m_horizontal?margins.left()+margins.right():margins.top()+margins.bottom())+80,visible=0;
+    int height=(m_horizontal?margins.left()+margins.right():margins.top()+margins.bottom())+thickness(),visible=0;
     for(int i=0;i<column->count();++i){
         const auto* item=column->itemAt(i);const auto* widget=item->widget();
         if(!widget||widget->isHidden())continue;
@@ -536,6 +594,10 @@ QSize FavoritesBar::axisViewportSize()const
 }
 QString FavoritesBar::leadingSide()const{return m_horizontal?QStringLiteral("top"):QStringLiteral("left");}
 QString FavoritesBar::trailingSide()const{return m_horizontal?QStringLiteral("bottom"):QStringLiteral("right");}
+int FavoritesBar::thickness() const
+{
+    return axisRect(placement().geometry).width();
+}
 void FavoritesBar::constrainGeometry()
 {
     if(!m_viewport||m_hostClosing||!m_floating||m_gesture)return;
@@ -551,8 +613,9 @@ QRect FavoritesBar::viewportBoundedGeometry(const QRect& geometry)const
     const int availableHeight=std::min(1600,std::max(80,area.height()-8));
     const int minimum=std::min(minimumPaletteHeight(),availableHeight);
     const int height=std::clamp(requested.height(),minimum,availableHeight);
-    return axisRect(QRect(std::clamp(requested.x(),8,std::max(8,area.width()-88)),
-        std::clamp(requested.y(),8,std::max(8,area.height()-height)),80,height));
+    const int cross=thickness();
+    return axisRect(QRect(std::clamp(requested.x(),8,std::max(8,area.width()-cross-8)),
+        std::clamp(requested.y(),8,std::max(8,area.height()-height)),cross,height));
 }
 QList<QRect> FavoritesBar::reservedOverlayRects()const
 {
@@ -575,8 +638,8 @@ QRect FavoritesBar::boundedFloatingGeometry(const QRect& geometry)const
     const QSize area=axisViewportSize();const int bottom=area.height(); // exclusive
     // Preserve every fixed control and one touch-sized part of the scroll
     // viewport. If that cannot fit, hiding is safer than clipping Add/Move.
-    const int usableHeight=std::max(80,minimumPaletteHeight()-80+ReaderButtonSize);
-    if(area.width()<96||bottom-8<usableHeight)return {};
+    const int usableHeight=std::max(80,minimumPaletteHeight()-thickness()+m_pan->width());
+    if(area.width()<wanted.width()+16||bottom-8<usableHeight)return {};
     const auto reserved=reservedOverlayRects();
     // The cross-axis position belongs to the user and their edge anchor.
     // Work in vertical coordinates (transposed for a horizontal toolbar):
@@ -585,7 +648,7 @@ QRect FavoritesBar::boundedFloatingGeometry(const QRect& geometry)const
     QList<QPair<int,int>> blocks;
     for(const auto& physical:reserved){
         const QRect rectangle=axisRect(physical);
-        if(x>rectangle.right()||x+79<rectangle.left())continue;
+        if(x>rectangle.right()||wanted.right()<rectangle.left())continue;
         const int first=std::max(8,rectangle.top()),last=std::min(bottom,rectangle.bottom()+1);
         if(first<last)blocks.append(qMakePair(first,last));
     }
@@ -600,7 +663,7 @@ QRect FavoritesBar::boundedFloatingGeometry(const QRect& geometry)const
         const int y=std::clamp(wanted.y(),first,last-height);
         const int yDistance=std::abs(y-wanted.y());
         if(best.isEmpty()||height>best.height()||(height==best.height()&&yDistance<bestYDistance)){
-            best=QRect(x,y,80,height);bestYDistance=yDistance;
+            best=QRect(x,y,wanted.width(),height);bestYDistance=yDistance;
         }
     };
     int cursor=8;
@@ -626,7 +689,7 @@ bool FavoritesBar::initializeFloatingPosition()
     // Startup widgets can still have their constructor's 100x30 size. Require
     // room for the minimum visible rectangle, not for the desired full height:
     // a formerly tall toolbar must also migrate in an ordinary small window.
-    if(area.width()<96||area.height()<88)return false;
+    if(area.width()<thickness()+16||area.height()<88)return false;
     const QRect legacy=axisRect(viewportBoundedGeometry(saved.geometry));
     const int left=legacy.x(),right=area.width()-legacy.x()-legacy.width();
     saved.anchor=left<right?leadingSide():trailingSide();
@@ -641,11 +704,10 @@ QRect FavoritesBar::relativeFloatingGeometry()const
     const auto& saved=placement();
     if(!saved.initialized||!m_viewport)return boundedFloatingGeometry(saved.geometry);
     const QSize area=axisViewportSize();
-    const QRect fitted=axisRect(viewportBoundedGeometry(axisRect(QRect(8,8,80,axisRect(saved.geometry).height()))));
+    const QRect fitted=axisRect(viewportBoundedGeometry(axisRect(QRect(QPoint(8,8),axisRect(saved.geometry).size()))));
     const int travel=std::max(0,area.height()-fitted.height()-8);
     const int x=saved.anchor==leadingSide()?saved.edgeOffset:area.width()-fitted.width()-saved.edgeOffset;
-    return boundedFloatingGeometry(axisRect(QRect(std::clamp(x,8,std::max(8,area.width()-88)),
-        8+qRound(saved.ratio*travel),80,fitted.height())));
+    return boundedFloatingGeometry(axisRect(QRect(x,8+qRound(saved.ratio*travel),fitted.width(),fitted.height())));
 }
 void FavoritesBar::rememberFloatingGeometry(bool resizeHeight)
 {
@@ -661,7 +723,7 @@ void FavoritesBar::rememberFloatingGeometry(bool resizeHeight)
     // vertical ratio, nor reduce the desired height during a move-only action.
     if(travel>0)saved.ratio=std::clamp(qreal(placed.y()-8)/travel,qreal(0),qreal(1));
     saved.initialized=true;
-    saved.geometry=axisRect(QRect(placed.topLeft(),QSize(80,resizeHeight?placed.height():axisRect(saved.geometry).height())));
+    saved.geometry=axisRect(QRect(placed.topLeft(),QSize(thickness(),resizeHeight?placed.height():axisRect(saved.geometry).height())));
 }
 void FavoritesBar::showDockPreview(const QPointF& global,const QRect& proposed)
 {
@@ -678,7 +740,7 @@ void FavoritesBar::showDockPreview(const QPointF& global,const QRect& proposed)
         const bool sameAxis=horizontal==m_horizontal;
         const int acrossExtent=horizontal?area.height():area.width();
         const int alongExtent=horizontal?area.width():area.height();
-        const int allowance=sameAxis&&!m_floating?104:DockSnapDistance;
+        const int allowance=sameAxis&&!m_floating?thickness()+DockSnapDistance:DockSnapDistance;
         if(!dockHostForSide(side)||pointerDistance<-allowance||pointerDistance>acrossExtent+allowance
             ||along<-DockSnapDistance||along>alongExtent+DockSnapDistance
             ||(sameAxis?paletteDistance:pointerDistance)>DockSnapDistance)return;
@@ -695,12 +757,12 @@ void FavoritesBar::showDockPreview(const QPointF& global,const QRect& proposed)
     if(!m_dockCandidate.isEmpty()){
         if(isHorizontalDock(m_dockCandidate)){
             const bool top=m_dockCandidate==QStringLiteral("top");
-            const int height=std::min(80,area.height());
+            const int height=std::min(m_horizontalPlacement.geometry.height(),area.height());
             m_dockPreview->setText(top?QStringLiteral("停靠顶部"):QStringLiteral("停靠底部"));
             m_dockPreview->setGeometry(0,top?0:area.height()-height,area.width(),height);
         }else{
             const bool left=m_dockCandidate==QStringLiteral("left");
-            const int width=std::min(80,area.width());
+            const int width=std::min(m_verticalPlacement.geometry.width(),area.width());
             m_dockPreview->setText(left?QStringLiteral("停靠\n左侧"):QStringLiteral("停靠\n右侧"));
             m_dockPreview->setGeometry(left?0:area.width()-width,0,width,area.height());
         }
@@ -715,12 +777,58 @@ void FavoritesBar::hideDockPreview()
 {
     m_dockCandidate.clear();if(m_dockPreview)m_dockPreview->hide();
 }
+void FavoritesBar::setLiveThickness(int value)
+{
+    auto& saved=placement().geometry;
+    if(m_horizontal)saved.setHeight(value);else saved.setWidth(value);
+    applyToolMetrics();
+    placeResizeEdges();
+    if(!m_floating)syncDockHosts();
+}
+void FavoritesBar::resizeAcross(int kind,const QRect& start,int delta)
+{
+    const QRect original=axisRect(start);
+    const int proposed=std::clamp(original.width()+(kind==CrossStartHandle?-delta:delta),
+                                  MinFavoritesBarThickness,MaxFavoritesBarThickness);
+    const int previous=thickness();
+    if(previous==proposed)return;
+    const QScopedValueRollback<bool> applying(m_applying,true);
+    const QRect before=geometry();
+    setLiveThickness(proposed);
+    if(!m_floating)return;
+    // Keep the opposite edge still. Let the existing layout shorten the long
+    // axis if this wider column would overlap the page counter or a corner HUD.
+    const int left=kind==CrossStartHandle?original.right()-proposed+1:original.left();
+    const QRect requested(left,original.y(),proposed,axisRect(placement().geometry).height());
+    const QRect fitted=boundedFloatingGeometry(axisRect(requested));
+    if(fitted.isEmpty()){
+        setLiveThickness(previous);
+        applyFittedFloatingGeometry(before);
+    }else applyFittedFloatingGeometry(fitted);
+}
+void FavoritesBar::rememberCrossAnchor()
+{
+    if(!m_floating)return;
+    const QRect actual=axisRect(geometry());
+    const int left=actual.left(),right=axisViewportSize().width()-actual.right()-1;
+    auto& saved=placement();
+    saved.anchor=left<right?leadingSide():trailingSide();
+    saved.edgeOffset=std::clamp(std::min(left,right),8,100000);
+    saved.initialized=true;
+    // Keep the preferred length and its ratio even if a corner temporarily reduced it.
+    saved.geometry.moveTopLeft(geometry().topLeft());
+}
 void FavoritesBar::handleGesture(int kind,int phase,const QPointF& global)
 {
     if(phase==3){
         if(m_gesture){
             const auto gesture=*m_gesture;m_gesture.reset();hideDockPreview();
-            static_cast<GeometryHandle*>(gesture.kind==MoveHandle?m_move:gesture.kind==TopHandle?m_topResize:m_bottomResize)->cancelContact();
+            QToolButton* handles[]{m_move,m_topResize,m_bottomResize,m_crossStart,m_crossEnd};
+            static_cast<GeometryHandle*>(handles[gesture.kind])->cancelContact();
+            if(crossHandle(gesture.kind)){
+                const QScopedValueRollback<bool> applying(m_applying,true);
+                setLiveThickness(axisRect(gesture.geometry).width());
+            }
             if(gesture.startedFloating&&m_floating)constrainGeometry();
         }
         return;
@@ -749,28 +857,36 @@ void FavoritesBar::handleGesture(int kind,int phase,const QPointF& global)
                 else{applyFittedFloatingGeometry(fitted);rememberFloatingGeometry(false);}
             }else if(geometry()!=gesture.geometry)rememberFloatingGeometry(false);
         }
+        else if(crossHandle(kind)){
+            if(gesture.moved && thickness()!=axisRect(gesture.geometry).width())rememberCrossAnchor();
+            if(m_floating)constrainGeometry();
+        }
         else if(kind!=MoveHandle&&gesture.moved&&geometry()!=gesture.geometry)rememberFloatingGeometry(true);
         recordLayout();return;
     }
     if(m_preferences.pinned||!m_writable||m_hostClosing||!m_viewport)return;
     if(phase==0){
-        if(kind!=MoveHandle&&!m_floating)return;
+        if(kind!=MoveHandle&&!crossHandle(kind)&&!m_floating)return;
         constrainGeometry();
         // This start snapshot already incorporates the current overlays. A
         // previously queued reflow must not cancel a contact that began later.
         m_reservedGeometry=reservedOverlayRects();m_avoidanceTimer.stop();
         m_layoutTimer.stop();hideDockPreview();
-        const int floatingMoveInset=ResizeEdgeHeight+ReaderButtonSize/2+1;
+        const int floatingMoveInset=ResizeEdgeHeight+m_move->width()/2+1;
         QRect floatingFit=boundedFloatingGeometry(placement().geometry);
         if(floatingFit.isEmpty())floatingFit=viewportBoundedGeometry(placement().geometry);
         const QPoint offset=m_floating?m_viewport->mapFromGlobal(global.toPoint())-geometry().topLeft()
-            :axisPoint(QPoint(40,std::max(44,axisRect(floatingFit).height()-floatingMoveInset)));
+            :axisPoint(QPoint(thickness()/2,std::max(m_move->width(),axisRect(floatingFit).height()-floatingMoveInset)));
         m_gesture=Gesture{kind,global,geometry(),offset,m_floating,false};return;
     }
     if(!m_gesture||m_gesture->kind!=kind)return;
     const auto start=m_gesture->geometry;const QPoint delta=(global-m_gesture->origin).toPoint();
     if(delta.manhattanLength()>=8)m_gesture->moved=true;
     if(!m_gesture->moved)return;
+    if(crossHandle(kind)){
+        resizeAcross(kind,start,axisPoint(delta).x());
+        return;
+    }
     if(kind==MoveHandle){
         const QRect proposed=m_gesture->startedFloating?start.translated(delta)
             :QRect(m_viewport->mapFromGlobal(global.toPoint())-m_gesture->grabOffset,placement().geometry.size());
@@ -792,6 +908,18 @@ void FavoritesBar::handleGesture(int kind,int phase,const QPointF& global)
 void FavoritesBar::keyboardGeometry(int kind,int key,bool accelerated)
 {
     if(m_preferences.pinned||!m_writable||m_hostClosing||m_gesture)return;
+    if(crossHandle(kind)){
+        const int direction=m_horizontal?(key==Qt::Key_Up?-1:key==Qt::Key_Down?1:0):
+            (key==Qt::Key_Left?-1:key==Qt::Key_Right?1:0);
+        const int previous=thickness();
+        if(direction)resizeAcross(kind,geometry(),direction*(accelerated?8:1));
+        if(thickness()!=previous){
+            rememberCrossAnchor();
+            if(m_floating)constrainGeometry();
+            m_layoutTimer.start();
+        }
+        return;
+    }
     if(kind!=MoveHandle&&(m_horizontal?(key==Qt::Key_Up||key==Qt::Key_Down):(key==Qt::Key_Left||key==Qt::Key_Right)))return;
     QPointer<QWidget> previousFocus=QApplication::focusWidget();
     const bool startedFloating=m_floating;
@@ -834,10 +962,15 @@ FavoritesBarPreferences FavoritesBar::currentLayout()const
     auto p=m_preferences;p.visible=requestedVisible();p.collapsed=false;p.floating=m_floating;p.side=m_side;
     p.orientation=m_horizontal?QStringLiteral("horizontal"):QStringLiteral("vertical");
     const auto& vertical=m_verticalPlacement;const auto& horizontal=m_horizontalPlacement;
-    p.geometry=QRect(std::clamp(vertical.geometry.x(),-100000,100000),std::clamp(vertical.geometry.y(),-100000,100000),80,std::clamp(vertical.geometry.height(),80,1600));
+    // A drag is a preview until release. An unrelated settings snapshot must
+    // keep the last committed size if a gesture is still in flight.
+    const bool previewing=m_gesture && crossHandle(m_gesture->kind);
+    p.verticalThickness=previewing&&!m_horizontal?m_gesture->geometry.width():vertical.geometry.width();
+    p.geometry=QRect(std::clamp(vertical.geometry.x(),-100000,100000),std::clamp(vertical.geometry.y(),-100000,100000),p.verticalThickness,std::clamp(vertical.geometry.height(),80,1600));
     p.floatingAnchor=vertical.anchor;p.floatingEdgeOffset=vertical.edgeOffset;
     p.floatingVerticalRatio=vertical.ratio;p.floatingPositionInitialized=vertical.initialized;
-    p.horizontalGeometry=QRect(std::clamp(horizontal.geometry.x(),-100000,100000),std::clamp(horizontal.geometry.y(),-100000,100000),std::clamp(horizontal.geometry.width(),80,1600),80);
+    p.horizontalThickness=previewing&&m_horizontal?m_gesture->geometry.height():horizontal.geometry.height();
+    p.horizontalGeometry=QRect(std::clamp(horizontal.geometry.x(),-100000,100000),std::clamp(horizontal.geometry.y(),-100000,100000),std::clamp(horizontal.geometry.width(),80,1600),p.horizontalThickness);
     p.horizontalAnchor=horizontal.anchor;p.horizontalEdgeOffset=horizontal.edgeOffset;
     p.horizontalRatio=horizontal.ratio;p.horizontalPositionInitialized=horizontal.initialized;
     return p;
@@ -868,12 +1001,12 @@ bool FavoritesBar::eventFilter(QObject* watched,QEvent* e)
         const auto pixels=wheel->pixelDelta(),angles=wheel->angleDelta();
         const int pixel=m_horizontal&&pixels.x()!=0?pixels.x():pixels.y();
         const int angle=m_horizontal&&angles.x()!=0?angles.x():angles.y();
-        const int delta=pixel!=0?pixel:qRound(angle*52.0/120);bar->setValue(bar->value()-delta);e->accept();return true;
+        const int delta=pixel!=0?pixel:qRound(angle*bar->singleStep()/120.0);bar->setValue(bar->value()-delta);e->accept();return true;
     }
     if(watched==m_viewport&&!m_applying&&(e->type()==QEvent::Resize||e->type()==QEvent::Show)){
         // A resize changes the drag coordinate space. Cancel an active contact
         // and reflow its last committed position rather than saving a jump.
-        if(m_gesture)handleGesture(m_gesture->kind,3,m_gesture->origin);
+        if(m_gesture&&!(crossHandle(m_gesture->kind)&&!m_floating))handleGesture(m_gesture->kind,3,m_gesture->origin);
         constrainGeometry();
     }
     return QWidget::eventFilter(watched,e);

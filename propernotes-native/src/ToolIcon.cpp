@@ -5,9 +5,10 @@
 #include <QFontMetrics>
 #include <QHash>
 #include <QIconEngine>
-#include <QLabel>
 #include <QPainter>
 #include <QPainterPath>
+#include <QStyleOptionToolButton>
+#include <QStylePainter>
 #include <QSvgRenderer>
 #include <QToolButton>
 #include <QtMath>
@@ -159,32 +160,66 @@ void configureReaderIconButton(QToolButton* button)
         "QToolButton:hover{background:palette(highlight);}QToolButton:checked{background:palette(highlight);border-color:palette(mid);}"
         "QToolButton::menu-indicator{width:0;height:0;}"));
 }
-void configureFavoriteButton(QToolButton* button,const FavoriteTool& favorite)
+namespace {
+class FavoriteButton final : public QToolButton {
+public:
+    FavoriteButton(const FavoriteTool& favorite, QWidget* parent) : QToolButton(parent)
+    {
+        configureReaderIconButton(this);
+        setAutoRaise(true);
+        setIcon(favoriteIcon(favorite, palette()));
+        if (favorite.markupKind) return;
+        if (const auto shape = InkCanvas::shapeKind(favorite.tool))
+            m_badge = QString::number(favorite.tools.shapeToolPreference(*shape).style.widthPt, 'g', 3);
+        else if (favorite.tool == InkCanvas::Tool::TextBox)
+            m_badge = QString::number(favorite.tools.textSizePt, 'g', 3);
+        else if (favorite.tool == InkCanvas::Tool::ObjectEraser)
+            m_badge = QString::number(favorite.tools.eraserRadiusPt, 'g', 3);
+        else if (favorite.tool == InkCanvas::Tool::Pen || favorite.tool == InkCanvas::Tool::Highlighter)
+            m_badge = QString::number(favorite.widthPt, 'g', 3);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QStyleOptionToolButton option;
+        initStyleOption(&option);
+        QStylePainter painter(this);
+        const QIcon glyph = option.icon;
+        option.icon = {};
+        painter.drawComplexControl(QStyle::CC_ToolButton, option);
+
+        // Reserve the same header band for every tool so their symbols align.
+        // Paint both elements at their destination size on the current screen.
+        const qreal scale = iconSize().width() / qreal(ReaderGlyphSize);
+        auto badgeFont = font();
+        badgeFont.setPointSizeF(std::max(qreal(6.75), 8.25 * scale));
+        badgeFont.setBold(false);
+        painter.setFont(badgeFont);
+        const QFontMetrics metrics(badgeFont, this);
+        const int badgeHeight = metrics.height() + 2;
+        const int edge = std::max(1, std::min({iconSize().width(), width() - 2, height() - badgeHeight - 2}));
+        const QRect glyphArea((width() - edge) / 2, badgeHeight + (height() - badgeHeight - edge) / 2, edge, edge);
+        glyph.paint(&painter, glyphArea, Qt::AlignCenter, isEnabled() ? QIcon::Normal : QIcon::Disabled,
+                    isChecked() ? QIcon::On : QIcon::Off);
+        if (m_badge.isEmpty()) return;
+        const int padding = std::max(2, qRound(3 * scale));
+        const int badgeWidth = std::min(width() - 2, metrics.horizontalAdvance(m_badge) + 2 * padding);
+        const QRectF badge(width() - badgeWidth - 1, 1, badgeWidth, badgeHeight);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(palette().color(QPalette::Mid));
+        painter.setBrush(palette().color(QPalette::Window));
+        painter.drawRoundedRect(badge.adjusted(0.5, 0.5, -0.5, -0.5), 4 * scale, 4 * scale);
+        painter.setPen(palette().color(QPalette::WindowText));
+        painter.drawText(badge, Qt::AlignCenter, m_badge);
+    }
+private:
+    QString m_badge;
+};
+}
+
+QToolButton* createFavoriteButton(const FavoriteTool& favorite, QWidget* parent)
 {
-    configureReaderIconButton(button);
-    button->setIcon(favoriteIcon(favorite,button->palette()));
-    auto* badge=button->findChild<QLabel*>(QStringLiteral("favoriteWidthBadge"),Qt::FindDirectChildrenOnly);
-    if(!badge){
-        badge=new QLabel(button);badge->setObjectName(QStringLiteral("favoriteWidthBadge"));
-        badge->setAttribute(Qt::WA_TransparentForMouseEvents);badge->setAlignment(Qt::AlignCenter);
-        auto font=badge->font();font.setPointSizeF(8.25);font.setBold(false);badge->setFont(font);
-        badge->setStyleSheet(QStringLiteral("QLabel{padding:0 2px;border:1px solid palette(mid);border-radius:4px;"
-                                           "color:palette(window-text);background:palette(window);}"));
-    }
-    const auto shape=InkCanvas::shapeKind(favorite.tool);
-    // Reserve the same top band for every favorite, including badge-free tools.
-    // Font metrics keep the badge clear of the 24px glyph under text scaling.
-    const int badgeHeight=badge->fontMetrics().height()+2;
-    button->setFixedSize(52,std::max(52,badgeHeight+ReaderGlyphSize+10));
-    button->setStyleSheet(button->styleSheet()+QStringLiteral("QToolButton{padding-top:%1px;}").arg(badgeHeight));
-    const bool visible=!favorite.markupKind&&(shape||favorite.tool==InkCanvas::Tool::Pen||favorite.tool==InkCanvas::Tool::Highlighter
-        ||favorite.tool==InkCanvas::Tool::TextBox||favorite.tool==InkCanvas::Tool::ObjectEraser);
-    badge->setVisible(visible);
-    if(visible){
-        const qreal width=shape?favorite.tools.shapeToolPreference(*shape).style.widthPt:
-            favorite.tool==InkCanvas::Tool::TextBox?favorite.tools.textSizePt:
-            favorite.tool==InkCanvas::Tool::ObjectEraser?favorite.tools.eraserRadiusPt:favorite.widthPt;
-        badge->setText(QString::number(width,'g',3));badge->adjustSize();badge->move(button->width()-badge->width()-1,0);
-    }
+    return new FavoriteButton(favorite, parent);
 }
 }

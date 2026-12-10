@@ -5,6 +5,9 @@
 
 class QAction;
 class QDockWidget;
+class QLabel;
+class QTabWidget;
+class QToolButton;
 
 namespace propernotes {
 
@@ -17,6 +20,11 @@ public:
     QAction* action(Panel panel) const { return m_actions[panel]; }
     bool presented(Panel panel) const { return m_presented[panel]; }
     bool anyOpen() const;
+    bool panelsShareGroup(Panel a, Panel b) const;
+    bool canMergePanels(Panel source, Panel target) const;
+    void mergePanels(Panel source, Panel target);
+    bool canFloatPanel(Panel panel) const;
+    void floatPanel(Panel panel);
     QByteArray layoutState() const;
     void restoreLayout(const QByteArray& state, bool visible, int defaultWidth);
     void setAllOpen(bool open);
@@ -27,10 +35,55 @@ signals:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 private:
+    struct Group {
+        QDockWidget* dock = nullptr;
+        QTabWidget* tabs = nullptr;
+        QLabel* handle = nullptr;
+    };
+    enum class Drop { None, Tab, Above, Below, AtEdge, Reorder, Keep };
+    struct Destination {
+        Drop type = Drop::None;
+        int group = -1;
+        Qt::DockWidgetArea edge = Qt::NoDockWidgetArea;
+        int tab = -1;
+        bool operator==(const Destination&) const = default;
+    };
+    struct Drag {
+        QWidget* handle = nullptr;
+        Panel source = Count;
+        bool whole = false;
+        bool moving = false;
+        QPoint pressed;
+        QPoint offset;
+        Destination target;
+    };
+    int groupOf(Panel panel) const;
+    Panel currentPanel(int group) const;
+    QString groupTitle(int group) const;
+    void moveTab(Panel panel, int group);
+    void reposition(QDockWidget* dock, QPoint pos, QSize size);
+    int takeAsGroup(Panel panel, bool whole);
+    void openPanel(Panel panel, bool open);
+    void syncGroups();
+    void activate(Panel panel);
+    void place(int group, const Destination& target, QPoint topLeft, QSize size);
+    Destination destinationAt(const QPoint& pos) const;
+    void updatePreview(const Destination& target);
+    void stopDrag();
+    void dropAt(const QPoint& pos);
+    bool dragEvent(QObject* watched, QEvent* event);
     void resetLayout();
-    std::array<QDockWidget*, Count> m_docks{};
+    bool restoreGroups(const QByteArray& state);
+    bool restoreLegacy(const QByteArray& state);
+    std::array<Group, Count> m_groups{};
+    std::array<QWidget*, Count> m_contents{};
     std::array<QAction*, Count> m_actions{};
     std::array<bool, Count> m_presented{};
+    std::array<bool, Count> m_open{true, true, true};
+    Drag m_drag;
+    QLabel* m_preview = nullptr;
+    QLabel* m_dragHint = nullptr;
+    bool m_changing = false;
 };
 
 }

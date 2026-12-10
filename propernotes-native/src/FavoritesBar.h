@@ -62,6 +62,11 @@ private:
     void recordLayout();
     FavoritesBarPreferences currentLayout() const;
     void syncPlacementControls();
+    int thickness() const;
+    void applyToolMetrics();
+    void setLiveThickness(int value);
+    void resizeAcross(int kind, const QRect& start, int delta);
+    void rememberCrossAnchor();
     void placeResizeEdges();
     void constrainGeometry();
     QRect viewportBoundedGeometry(const QRect& geometry) const;
@@ -109,6 +114,8 @@ private:
     QToolButton* m_move = nullptr;
     QToolButton* m_topResize = nullptr;
     QToolButton* m_bottomResize = nullptr;
+    QToolButton* m_crossStart = nullptr;
+    QToolButton* m_crossEnd = nullptr;
     QAction* m_visibilityAction = nullptr;
     QHash<QUuid, QToolButton*> m_buttons;
     QHash<QUuid, QToolButton*> m_moreButtons;

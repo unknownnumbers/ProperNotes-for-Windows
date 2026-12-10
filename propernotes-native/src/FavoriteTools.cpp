@@ -387,12 +387,14 @@ bool readFavoriteTools(const QJsonArray& array, QVector<FavoriteTool>& favorites
 bool validFavoritesBarPreferences(const FavoritesBarPreferences& p)
 {
     return (p.orientation==QStringLiteral("vertical")||p.orientation==QStringLiteral("horizontal")) &&
-        (p.side==QStringLiteral("left")||p.side==QStringLiteral("right")||p.side==QStringLiteral("top")||p.side==QStringLiteral("bottom")) && p.geometry.width()>=80 && p.geometry.width()<=1200 &&
+        (p.side==QStringLiteral("left")||p.side==QStringLiteral("right")||p.side==QStringLiteral("top")||p.side==QStringLiteral("bottom")) &&
+        p.verticalThickness >= MinFavoritesBarThickness && p.verticalThickness <= MaxFavoritesBarThickness &&
+        p.horizontalThickness >= MinFavoritesBarThickness && p.horizontalThickness <= MaxFavoritesBarThickness &&
         p.geometry.height()>=80 && p.geometry.height()<=1600 && p.geometry.x()>=-100000 && p.geometry.x()<=100000 && p.geometry.y()>=-100000 && p.geometry.y()<=100000 &&
         (p.floatingAnchor==QStringLiteral("left")||p.floatingAnchor==QStringLiteral("right")) &&
         p.floatingEdgeOffset>=8 && p.floatingEdgeOffset<=100000 &&
         std::isfinite(p.floatingVerticalRatio) && p.floatingVerticalRatio>=0.0 && p.floatingVerticalRatio<=1.0 &&
-        p.horizontalGeometry.width()>=80 && p.horizontalGeometry.width()<=1600 && p.horizontalGeometry.height()==80 &&
+        p.horizontalGeometry.width()>=80 && p.horizontalGeometry.width()<=1600 &&
         p.horizontalGeometry.x()>=-100000 && p.horizontalGeometry.x()<=100000 && p.horizontalGeometry.y()>=-100000 && p.horizontalGeometry.y()<=100000 &&
         (p.horizontalAnchor==QStringLiteral("top")||p.horizontalAnchor==QStringLiteral("bottom")) &&
         p.horizontalEdgeOffset>=8 && p.horizontalEdgeOffset<=100000 &&
@@ -401,12 +403,12 @@ bool validFavoritesBarPreferences(const FavoritesBarPreferences& p)
 QJsonObject favoritesBarJson(const FavoritesBarPreferences& p)
 {
     return {{"visible",p.visible},{"collapsed",p.collapsed},{"orientation",p.orientation},{"side",p.side},{"floating",p.floating},{"pinned",p.pinned},
-        {"geometry",QJsonObject{{"x",p.geometry.x()},{"y",p.geometry.y()},{"width",p.geometry.width()},{"height",p.geometry.height()}}},
+        {"geometry",QJsonObject{{"x",p.geometry.x()},{"y",p.geometry.y()},{"width",p.verticalThickness},{"height",p.geometry.height()}}},
         {"floatingPosition",QJsonObject{{"anchor",p.floatingAnchor},{"edgeOffset",p.floatingEdgeOffset},
             {"verticalRatio",p.floatingVerticalRatio},{"initialized",p.floatingPositionInitialized}}},
         {"horizontalPosition",QJsonObject{
             {"geometry",QJsonObject{{"x",p.horizontalGeometry.x()},{"y",p.horizontalGeometry.y()},
-                {"width",p.horizontalGeometry.width()},{"height",p.horizontalGeometry.height()}}},
+                {"width",p.horizontalGeometry.width()},{"height",p.horizontalThickness}}},
             {"anchor",p.horizontalAnchor},{"edgeOffset",p.horizontalEdgeOffset},
             {"ratio",p.horizontalRatio},{"initialized",p.horizontalPositionInitialized}}}};
 }
@@ -415,6 +417,7 @@ bool readFavoritesBar(const QJsonObject& object, FavoritesBarPreferences& result
     const bool hasPin = settingsVersion >= 7;
     const bool hasRelativePosition = settingsVersion >= 12;
     const bool hasOrientation = settingsVersion >= 13;
+    const bool hasThickness = settingsVersion >= 22;
     QStringList keys{"visible", "collapsed", "side", "floating", "geometry"};
     if (hasPin) keys.append(QStringLiteral("pinned"));
     if (hasRelativePosition) keys.append(QStringLiteral("floatingPosition"));
@@ -424,9 +427,14 @@ bool readFavoritesBar(const QJsonObject& object, FavoritesBarPreferences& result
         !object.value("geometry").isObject() || (hasPin && !object.value("pinned").isBool()))return false;
     const auto geometry=object.value("geometry").toObject();
     if(!exactKeys(geometry,{"x","y","width","height"})||!number(geometry,"x",-100000,100000,true)||
-        !number(geometry,"y",-100000,100000,true)||!number(geometry,"width",80,1200,true)||!number(geometry,"height",80,1600,true))return false;
+        !number(geometry,"y",-100000,100000,true)||
+        !number(geometry,"width",hasThickness ? MinFavoritesBarThickness : 80,hasThickness ? MaxFavoritesBarThickness : 1200,true)||
+        !number(geometry,"height",80,1600,true))return false;
     FavoritesBarPreferences p;p.visible=object.value("visible").toBool();p.collapsed=object.value("collapsed").toBool();
-    p.side=object.value("side").toString();p.floating=object.value("floating").toBool();p.geometry={geometry.value("x").toInt(),geometry.value("y").toInt(),geometry.value("width").toInt(),geometry.value("height").toInt()};
+    // Earlier versions displayed both orientations at 80, even if the legacy
+    // desktop rectangle contained a larger width.
+    if (hasThickness) p.verticalThickness = geometry.value("width").toInt();
+    p.side=object.value("side").toString();p.floating=object.value("floating").toBool();p.geometry={geometry.value("x").toInt(),geometry.value("y").toInt(),p.verticalThickness,geometry.value("height").toInt()};
     p.pinned = hasPin && object.value("pinned").toBool();
     if (!hasOrientation && p.side!=QStringLiteral("left") && p.side!=QStringLiteral("right")) return false;
     if (hasRelativePosition) {
@@ -450,10 +458,12 @@ bool readFavoritesBar(const QJsonObject& object, FavoritesBarPreferences& result
         const auto horizontalGeometry = position.value("geometry").toObject();
         if (!exactKeys(horizontalGeometry,{"x","y","width","height"}) ||
             !number(horizontalGeometry,"x",-100000,100000,true) || !number(horizontalGeometry,"y",-100000,100000,true) ||
-            !number(horizontalGeometry,"width",80,1600,true) || !number(horizontalGeometry,"height",80,80,true)) return false;
+            !number(horizontalGeometry,"width",80,1600,true) ||
+            !number(horizontalGeometry,"height",hasThickness ? MinFavoritesBarThickness : 80,hasThickness ? MaxFavoritesBarThickness : 80,true)) return false;
         p.orientation = object.value("orientation").toString();
+        if (hasThickness) p.horizontalThickness = horizontalGeometry.value("height").toInt();
         p.horizontalGeometry = {horizontalGeometry.value("x").toInt(),horizontalGeometry.value("y").toInt(),
-            horizontalGeometry.value("width").toInt(),horizontalGeometry.value("height").toInt()};
+            horizontalGeometry.value("width").toInt(),p.horizontalThickness};
         p.horizontalAnchor = position.value("anchor").toString();
         p.horizontalEdgeOffset = position.value("edgeOffset").toInt();
         p.horizontalRatio = position.value("ratio").toDouble();

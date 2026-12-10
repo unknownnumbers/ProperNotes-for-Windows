@@ -5,6 +5,7 @@
 #include <QPalette>
 
 class QToolButton;
+class QWidget;
 
 namespace propernotes {
 inline constexpr int ReaderGlyphSize=24;
@@ -13,5 +14,5 @@ inline constexpr int ReaderButtonSize=44;
 QIcon uiIcon(const QString& name, const QPalette& palette, const QColor& color = {});
 QIcon favoriteIcon(const FavoriteTool& favorite, const QPalette& palette);
 void configureReaderIconButton(QToolButton* button);
-void configureFavoriteButton(QToolButton* button,const FavoriteTool& favorite);
+QToolButton* createFavoriteButton(const FavoriteTool& favorite, QWidget* parent);
 }

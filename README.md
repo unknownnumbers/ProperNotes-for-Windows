@@ -8,6 +8,12 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
+0.3.29 previews tab merges while dragging navigation panels, resizes the Favorites toolbar and its icons together, and defaults bookmarks without zoom to Fit Page.
+
+原生 0.3.29 在拖動導覽面板時預覽放開後的分頁合併結果。收藏工具列和圖示可一起縮放，書籤未指定縮放時預設為適合頁面。
+
+原生 0.3.29 在拖动导航面板时预览松开后的标签合并结果。收藏工具栏和图标可一起缩放，书签未指定缩放时默认为适合页面。
+
 0.3.28 lets you choose the zoom for bookmarks that omit it. 原生 0.3.28 可設定書籤未指定縮放時使用的倍率或適應方式。原生 0.3.28 可以设置书签未指定缩放时使用的倍率或适应方式。
 
 0.3.27 adds clickable edit and view histories, position-aware PDF bookmarks, resizable page previews and three dockable navigation panels.

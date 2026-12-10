@@ -8,6 +8,11 @@ Developed through human and AI collaboration. Some AI-assisted material has not 
 
 ## English (en)
 
+0.3.29 shows a drop preview before merging navigation panels into tabs.
+Drag the side of the Favorites toolbar to resize its buttons and icons, or
+set a separate size for each orientation in Settings.
+Bookmarks without a zoom value now default to Fit Page.
+
 0.3.28 adds a reading preference for bookmarks without a zoom value. Keep your
 current magnification, or choose a percentage, Fit Page, Fit Width or Fit Height.
 
@@ -273,7 +278,9 @@ Original code is GPL-3.0-only; original explanatory documentation is CC BY-SA 4.
 
 ## Traditional Chinese (zh-TC)
 
-0.3.28 可設定書籤未指定縮放時的行為。預設沿用目前倍率，也可指定百分比、適合頁面、適合寬度或適合高度。
+0.3.29 拖動導覽面板合併為分頁時會預覽放開後的結果。拖動收藏工具列邊緣或在設定中調整尺寸，圖示會一起縮放。書籤未指定縮放時預設為「適合頁面」。
+
+0.3.28 引入書籤縮放選項，支援沿用目前倍率、自訂百分比、適合頁面、適合寬度及適合高度。
 
 0.3.27 可點選歷史條目，一次復原或重做到該步，或直接跳到所選視角。新增的目錄書籤會保存頁內位置、縮放與佈局。目錄、頁面、批注各有圖示，可以浮動、合成分頁或上下排列。頁面縮圖隨欄寬調整，使用小數字頁碼，加頁鈕位於最後一張縮圖下方。實際互動及 Surface 操作待驗收。
 
@@ -372,7 +379,9 @@ Unicode 原文仍可編輯; 不打包字型, 缺字型時編輯覆蓋層可能�
 
 ## Simplified Chinese (zh-SC)
 
-0.3.28 可以设置书签未指定缩放时的行为。默认保持当前倍率，也可指定百分比、适合页面、适合宽度或适合高度。
+0.3.29 拖动导航面板合并为标签时会预览松开后的结果。拖动收藏工具栏边缘或在设置中调整尺寸，图标会一起缩放。书签未指定缩放时默认为「适合页面」。
+
+0.3.28 引入书签缩放选项，支持保持当前倍率、自定义百分比、适合页面、适合宽度及适合高度。
 
 0.3.27 可以点击历史条目，一次撤销或重做到该步，或直接跳到选定的视角。新加的目录书签会保存页内位置、缩放和布局。目录、页面、批注各有图标，可以悬浮、合成标签或上下排列。页面缩略图随栏宽调整，使用小数字页码，加页按钮位于最后一张缩略图下方。实际交互和 Surface 操作待验收。
 

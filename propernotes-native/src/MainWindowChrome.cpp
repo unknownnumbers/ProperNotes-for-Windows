@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "MainWindowState.h"
 #include "NavigationPanels.h"
+#include "NavigationPanelMenu.h"
 #include "FavoritesBar.h"
 #include "ReadingControls.h"
 #include "ToolIcon.h"
@@ -146,8 +147,10 @@ void MainWindow::buildReaderChrome()
         button->setAccessibleName(action->text()); railLayout->addWidget(button); return button;
     };
     railButton(m_openAction); railButton(m_saveAction);
-    for (auto panel : {NavigationPanels::Outline, NavigationPanels::Pages, NavigationPanels::Annotations})
-        railButton(m_navigationHost->action(panel));
+    for (auto panel : {NavigationPanels::Outline, NavigationPanels::Pages, NavigationPanels::Annotations}) {
+        auto* button = railButton(m_navigationHost->action(panel));
+        addPanelContextMenu(button, m_navigationHost, panel);
+    }
     railButton(m_review->find);
     railLayout->addStretch(1);
     railButton(m_followAction);

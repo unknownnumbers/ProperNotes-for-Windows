@@ -18,9 +18,19 @@ the new program folder. Existing backup files stay in their original locations.
 ### Outline and quick page editing
 
 Outline, Pages and Annotations each have an icon on the left. By default the
-three panels share a tab group. Drag a panel out to float it. Drop it over
-another panel to group them, or near its top or bottom edge to stack them.
-The close button hides a floating panel. Its left icon opens it again.
+three panels share a tab group. To combine two floating windows, drag the title
+of one over the other. Wait for the destination to light up and show the prompt
+to release and merge as tabs, then release. Moving away clears the preview.
+To move only one panel from an existing group, drag its tab. To use a touch
+menu instead, open the panel’s ⋯ button and choose the destination group.
+The left icons reopen panels you have closed.
+
+To make the Favorites toolbar more compact, unlock it with the pin. Drag a
+vertical toolbar's left or right edge, or a horizontal toolbar's top or bottom
+edge. For a docked toolbar, use the edge facing the document. Its tool icons,
+buttons and pen-width badges resize together. Settings → Appearance and
+Interface stores a width for vertical and a height for horizontal orientation,
+each from 48 to 160 logical pixels. The initial size is 80.
 
 In Outline, add a title at the place you want to revisit. Clicking the entry
 restores the page position, zoom and layout. Save the PDF to keep the bookmark
@@ -31,9 +41,13 @@ an entry to change order, onto it to make a child, or onto empty space to move
 it to the top level.
 
 Under Settings → Reading and Session → Outline Bookmarks, choose what happens
-when a bookmark omits zoom. By default, following it at 150% keeps the page at
-150%. You can instead choose a fixed percentage (25–400%), Fit Page, Fit Width
-or Fit Height. A bookmark with a saved ProperNotes view restores that view.
+when a bookmark omits zoom. The default is **Use default zoom → Fit Page**.
+You can also keep the current magnification, use a fixed percentage (25–400%),
+or fit the width or height. A bookmark with a saved ProperNotes view restores
+that view. When upgrading from 0.3.28, the old factory combination (Keep Current
+with the stored percentage at 100% and percentage mode selected) changes to
+Fit Page, including if you selected that exact combination yourself. Other
+stored combinations and the separate Fit Page compatibility checkbox carry over.
 
 Some older ProperNotes bookmarks contain the standard PDF Fit Page instruction
 (`/Fit`). By default they fit the destination page. To use your chosen rule
@@ -374,11 +388,13 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 ### 目錄與快速頁面操作
 
-左側各有「目錄」「頁面」「批注」圖示，三個面板預設合成一組分頁。將面板拖出可浮動，拖到另一面板中央可合為分頁，靠近其上緣或下緣放開可上下排列。浮動面板可用右上角的關閉鈕收起，再從左側圖示開啟。
+左側各有「目錄」「頁面」「批注」圖示，三個面板預設合成一組分頁。若目錄和頁面已浮動，從目錄的標題拖到頁面上，等目標亮起並顯示「松开后合并为标签」再放開，兩者便會共用一個浮動視窗。離開目標會撤下提示。在已有的群組中，拖單一分頁可只移動該欄目。也可以點面板的「⋯」，直接選擇要合併到哪個群組。關閉的面板可從左側圖示重新開啟。
+
+要縮小收藏工具列，先解除圖釘鎖定。直向拖左、右邊緣；橫向拖上、下邊緣。停靠時可拖靠文件的內側邊緣。按鈕、圖示和筆寬角標會一起縮放。在「設定 → 外觀與介面 → 收藏工具列」也能直接輸入兩個方向的尺寸，各自記憶。範圍是 48 至 160 個邏輯像素，原始尺寸為 80。
 
 在想記住的位置新增目錄標題，點擊項目即可恢復頁內位置、縮放與佈局。儲存 PDF 後重開仍可跳轉，其他 PDF 閱讀器可讀取標準 XYZ 目的地。舊版僅記錄頁碼的目錄項仍指向原頁面。右鍵可重新命名或刪除。拖曳到項目上方或下方調序，拖至項目上成為子項，拖到空白處移至最上層。
 
-在「設定 → 閱讀與會話 → 目錄書籤」可設定書籤未指定縮放時的行為。預設沿用目前倍率，例如閱讀時為 150%，跳轉後仍為 150%。也可指定 25–400% 的固定倍率，或選擇適合頁面、適合寬度、適合高度。帶有 ProperNotes 已存視角的書籤會恢復該視角。
+在「設定 → 閱讀與會話 → 目錄書籤」，書籤未指定縮放時預設使用「使用預設縮放 → 適合頁面」。也可沿用目前倍率、指定 25–400% 的倍率，或選擇適合寬度或高度。帶有 ProperNotes 已存視角的書籤會恢復該視角。從 0.3.28 升級時，舊出廠組合（保持目前縮放，同時儲存的備用方式是百分比 100%）會改為適合頁面，手動選過完全相同的組合也會遷移。其他組合及獨立的適合頁面相容選項會保留。
 
 早期 ProperNotes 產生的部分書籤使用 PDF 標準的適合頁面指令（`/Fit`），預設會顯示完整頁面。勾選同樣對「適合頁面」書籤使用此規則後，這些書籤也會採用選定的縮放方式。其他 PDF 編輯器產生的普通 `/Fit` 書籤同樣適用。
 
@@ -511,11 +527,13 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 
 ### 目录与快捷页面操作
 
-左侧各有「目录」「页面」「批注」图标，三个面板默认合成一组标签。将面板拖出可以悬浮，拖到另一面板中央可以合为标签，靠近它的上沿或下沿松开可以上下排列。悬浮面板可用右上角的关闭按钮收起，再从左侧图标打开。
+左侧各有「目录」「页面」「批注」图标，三个面板默认合成一组标签。如果目录和页面已悬浮，抓住目录的标题拖到页面上，等目标亮起并显示「松开后合并为标签」再松手，两者便会共用一个悬浮窗口。移出目标会撤下提示。在已有组里拖单个标签，可以只移走该栏目。用触屏时也可以点面板的「⋯」，直接选择「合并到」哪个组。关闭的面板可从左侧图标重新打开。
+
+要缩小收藏工具栏，先解除图钉锁定。竖排拖左右边缘，横排拖上下边缘。停靠时可拖靠文档的内侧边缘。按钮、图标和笔宽角标一起缩放。在「设置 → 外观与界面 → 收藏工具栏」也能直接输入两个方向的尺寸，各自记忆。范围是 48 到 160 个逻辑像素，原始尺寸为 80。
 
 在想记住的位置添加目录标题，点击条目即可恢复页内位置、缩放和布局。保存 PDF 后重开仍可跳转，其他 PDF 阅读器可读取标准 XYZ 目标。旧版只记录页码的目录项仍指向原页面。右键可重命名或删除。拖到条目上方或下方可调整顺序，拖到条目上成为子项，拖到空白区域移到顶层。
 
-在「设置 → 阅读与会话 → 目录书签」可以设置书签未指定缩放时的行为。默认保持当前倍率，例如阅读时为 150%，跳转后仍是 150%。也可以指定 25–400% 的固定倍率，或选择适合页面、适合宽度、适合高度。带有 ProperNotes 已存视角的书签会恢复该视角。
+在「设置 → 阅读与会话 → 目录书签」，书签未指定缩放时默认使用「使用默认缩放 → 适合页面」。也可以保持当前倍率、指定 25–400% 的倍率，或选择适合宽度或高度。带有 ProperNotes 已存视角的书签会恢复该视角。从 0.3.28 升级时，旧出厂组合（保持当前缩放，同时保存的备用方式是百分比 100%）会改为适合页面，手动选过完全相同的组合也会迁移。其他组合及独立的适合页面兼容选项会保留。
 
 早期 ProperNotes 创建的部分书签使用 PDF 标准的适合页面指令（`/Fit`），默认会显示完整页面。勾选「也对“适合页面”书签使用此规则」后，这些书签也会采用选定的缩放方式。其他 PDF 编辑器创建的普通 `/Fit` 书签同样适用。
 
