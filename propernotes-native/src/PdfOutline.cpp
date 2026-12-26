@@ -151,6 +151,34 @@ int targetPage(const pdf::PDFDocument& document, const PageIndices* pages, const
     return page;
 }
 
+OutlineTargetKind classifyTarget(const pdf::PDFDocument& document, const Dictionary& item,
+                                 const std::optional<OutlineDestination>& position)
+{
+    // /A may be an external action, a local GoTo, or an action chain.
+    // Never run an action or modify the shared dictionary while inspecting it.
+    if (!item.get("A").isNull()) return OutlineTargetKind::Action;
+    const auto& dest = document.getObject(item.get("Dest"));
+    if (dest.isName() || dest.isString()) return OutlineTargetKind::Named;
+    if (!position) {
+        return item.get("Dest").isNull() && item.get("ProperNotesView").isNull()
+            ? OutlineTargetKind::Unset : OutlineTargetKind::Unknown;
+    }
+    if (position->kind == OutlineDestination::Kind::Fit && dest.isArray() &&
+        dest.getArray()->getCount() == 2 && item.get("ProperNotesView").isNull())
+        return OutlineTargetKind::WholePage;
+    return OutlineTargetKind::View;
+}
+
+Object wholePageDestination(const pdf::PDFDocument& document, int page)
+{
+    const auto* catalog = document.getCatalog();
+    if (page < 0 || size_t(page) >= catalog->getPageCount()) outlineError();
+    pdf::PDFArrayBuilder destination;
+    destination.appendItem(Object::createReference(catalog->getPage(size_t(page))->getPageReference()));
+    destination.appendItem(Object::createName(QByteArray("Fit")));
+    return Object::createArray(std::move(destination));
+}
+
 struct ExistingEntry {
     Reference reference;
     Object data;
@@ -188,7 +216,8 @@ OutlineTree parseSiblings(const pdf::PDFDocument& document, const PageIndices& p
         if (!parsed.entries.emplace(id, ExistingEntry{reference, value, title, page, position}).second) outlineError();
         if (dictionary.get("Prev") != previous || (parentRef.isReference() && dictionary.get("Parent") != parentRef))
             parsed.editable = false;
-        result.append({id, title, page, parseSiblings(document, pages, parsed, dictionary, current, depth + 1), position});
+        result.append({id, title, page, parseSiblings(document, pages, parsed, dictionary, current, depth + 1),
+                       position, classifyTarget(document, dictionary, position)});
         previous = current;
         current = dictionary.get("Next");
     }
@@ -296,10 +325,10 @@ Siblings writeSiblings(pdf::PDFDocumentBuilder& builder, const pdf::PDFDocument&
             put(updated, "Title", text.takeObject());
         }
         if (item.id == 0) {
-            pdf::PDFArrayBuilder destination;
-            destination.appendItem(Object::createReference(document.getCatalog()->getPage(size_t(item.page))->getPageReference()));
             if (item.destination) {
                 const auto& target = *item.destination;
+                pdf::PDFArrayBuilder destination;
+                destination.appendItem(Object::createReference(document.getCatalog()->getPage(size_t(item.page))->getPageReference()));
                 destination.appendItem(Object::createName(QByteArray("XYZ")));
                 destination.appendItem(Object::createReal(*target.left));
                 destination.appendItem(Object::createReal(*target.top));
@@ -317,8 +346,7 @@ Siblings writeSiblings(pdf::PDFDocumentBuilder& builder, const pdf::PDFDocument&
                 put(metadata, "AnchorY", Object::createInteger(std::llround(view.anchor.y() * CoordinateScale)));
                 put(updated, "ProperNotesView", Object::createDictionary(std::move(metadata)));
             } else {
-                destination.appendItem(Object::createName(QByteArray("Fit")));
-                put(updated, "Dest", Object::createArray(std::move(destination)));
+                put(updated, "Dest", wholePageDestination(document, item.page));
             }
         }
         put(updated, "Parent", Object::createReference(parent));
@@ -366,9 +394,18 @@ OutlineTree withoutPage(const OutlineTree& tree, int page)
     for (const auto& entry : tree) {
         auto children = withoutPage(entry.children, page);
         if (entry.page == page) result.append(children);
-        else result.append({entry.id, entry.title, entry.page, std::move(children), entry.destination});
+        else result.append({entry.id, entry.title, entry.page, std::move(children), entry.destination, entry.targetKind});
     }
     return result;
+}
+
+OutlineEntry* findEntry(OutlineTree& tree, quint64 id)
+{
+    for (auto& entry : tree) {
+        if (entry.id == id) return &entry;
+        if (auto* nested = findEntry(entry.children, id)) return nested;
+    }
+    return nullptr;
 }
 
 } // namespace
@@ -394,6 +431,35 @@ OutlineTree readPdfOutline(const pdf::PDFDocument& document, bool* editable)
 pdf::PDFDocument replacePdfOutline(const pdf::PDFDocument& document, const OutlineTree& tree)
 {
     return writeOutline(document, parseOutline(document), tree);
+}
+
+pdf::PDFDocument retargetPdfOutlineEntry(const pdf::PDFDocument& document, const OutlineEntry& expected, int page)
+{
+    auto source = parseOutline(document);
+    if (!source.editable || !expected.id) outlineError();
+    auto* entry = findEntry(source.tree, expected.id);
+    if (!entry || *entry != expected) outlineError();
+    const auto& old = source.entries.at(expected.id);
+
+    // Keep the original indirect reference, raw title, styling, siblings and
+    // children. Detach only this item from a named destination or shared action.
+    DictBuilder updated(*old.data.getDictionary());
+    updated.removeEntry("A");
+    updated.removeEntry("ProperNotesView");
+    put(updated, "Dest", wholePageDestination(document, page));
+    pdf::PDFDocumentBuilder builder(&document);
+    builder.setObject(old.reference, Object::createDictionary(std::move(updated)));
+    auto candidate = builder.build();
+
+    // The in-memory builder does not compact object numbers. Verify the entire
+    // tree including IDs here, before the edit can enter the undo history.
+    entry->page = page;
+    entry->destination = OutlineDestination{};
+    entry->destination->kind = OutlineDestination::Kind::Fit;
+    entry->targetKind = OutlineTargetKind::WholePage;
+    const auto checked = parseOutline(candidate);
+    if (!checked.editable || source.tree != checked.tree) outlineError();
+    return candidate;
 }
 
 pdf::PDFDocument removePdfOutlineDestinations(const pdf::PDFDocument& document, int page)

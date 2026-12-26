@@ -276,6 +276,23 @@ void MainWindow::addOutlineEntry()
     editOutline(outline, QStringLiteral("第 %1 页 · 添加目录项“%2”").arg(page + 1).arg(title.simplified()));
 }
 
+void MainWindow::changeOutlineTarget(const OutlineEntry& entry)
+{
+    if (!canEditStructure() || !m_outlineEditable) return;
+    const auto session = m_session;
+    const auto generation = m_documentGeneration;
+    const auto revision = m_structureRevision;
+    const auto page = m_outlinePane->chooseTargetPage(entry, m_currentPage, m_pageCount);
+    if (!page || !canEditStructure() || !m_outlineEditable || session != m_session ||
+        generation != m_documentGeneration || revision != m_structureRevision) return;
+
+    const auto title = entry.title.isEmpty() ? QStringLiteral("未命名目录项") : entry.title.simplified();
+    const auto reason = QStringLiteral("修改书签目标页为第 %1 页 - %2").arg(*page + 1).arg(title);
+    performStructureEdit({}, reason, [entry, target = *page, revision](PdfDocument& document) {
+        return document.setOutlineTarget(entry, target, revision);
+    });
+}
+
 void MainWindow::editOutline(const OutlineTree& outline, const QString& description)
 {
     if (!canEditStructure() || !m_outlineEditable || outline == m_outline) return;

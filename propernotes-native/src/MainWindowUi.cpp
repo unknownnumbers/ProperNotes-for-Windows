@@ -319,6 +319,7 @@ void MainWindow::buildUi() {
     m_annotationList = new AnnotationListPane;
     m_navigationHost = new NavigationPanels(m_outlinePane, m_pages, m_annotationList, central);
     connect(m_outlinePane, &OutlinePane::addRequested, this, &MainWindow::addOutlineEntry);
+    connect(m_outlinePane, &OutlinePane::targetChangeRequested, this, &MainWindow::changeOutlineTarget);
     connect(m_outlinePane, &OutlinePane::entryActivated, this, [this](const OutlineEntry& entry) {
         if (!m_fileBusy && !m_closingAll) m_view->followOutline(entry, m_preferences.bookmarkZoom);
     });

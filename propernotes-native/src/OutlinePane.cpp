@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "OutlinePane.h"
 
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDropEvent>
+#include <QFontMetrics>
+#include <QFormLayout>
+#include <QHBoxLayout>
 #include <QHash>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -18,6 +24,7 @@
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <utility>
 
 namespace propernotes {
@@ -28,6 +35,24 @@ constexpr int IdRole = Qt::UserRole;
 quint64 itemId(const QTreeWidgetItem* item)
 {
     return item ? item->data(0, IdRole).toULongLong() : 0;
+}
+
+QString replacementWarning(OutlineTargetKind kind)
+{
+    switch (kind) {
+    case OutlineTargetKind::WholePage:
+    case OutlineTargetKind::Unset:
+        return {};
+    case OutlineTargetKind::View:
+        return QStringLiteral("原来的页内位置、缩放或布局将由整页跳转取代.");
+    case OutlineTargetKind::Named:
+        return QStringLiteral("此书签将不再跟随原命名目标. 其他引用该目标的书签和链接不变.");
+    case OutlineTargetKind::Action:
+        return QStringLiteral("此书签的原动作及后续动作将被替换. 其他书签和链接不变.");
+    case OutlineTargetKind::Unknown:
+        break;
+    }
+    return QStringLiteral("无法识别原目标. 替换后此书签只会跳转到指定页面.");
 }
 
 struct EntryLocation {
@@ -106,6 +131,14 @@ protected:
 
     void keyPressEvent(QKeyEvent* event) override
     {
+        if (event->key() == Qt::Key_F10 && event->modifiers() == Qt::ShiftModifier &&
+            currentItem() && m_pane->m_writable) {
+            event->accept();
+            scrollToItem(currentItem());
+            const auto visible = visualItemRect(currentItem()).intersected(viewport()->rect());
+            if (!visible.isEmpty()) m_pane->openItemMenu(visible.center());
+            return;
+        }
         if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && currentItem()) {
             m_pane->activateEntry(itemId(currentItem()));
             event->accept();
@@ -258,6 +291,7 @@ void OutlinePane::openItemMenu(const QPoint& position)
     const quint64 generation = m_generation;
     QMenu menu(this);
     auto* rename = menu.addAction(QStringLiteral("重命名…"));
+    auto* retarget = menu.addAction(QStringLiteral("修改目标页..."));
     auto* remove = menu.addAction(item->childCount() == 0 ? QStringLiteral("删除目录项") :
                                                              QStringLiteral("删除此项及子项"));
     const auto* chosen = menu.exec(m_tree->viewport()->mapToGlobal(position));
@@ -280,11 +314,105 @@ void OutlinePane::openItemMenu(const QPoint& position)
         }
         title = replacement;
         description = QStringLiteral("将目录项重命名为“%1”").arg(title.simplified());
+    } else if (chosen == retarget) {
+        Q_EMIT targetChangeRequested(entry.siblings->at(entry.index));
+        return;
     } else if (chosen == remove) {
         description = QStringLiteral("删除目录项“%1”").arg((*entry.siblings)[entry.index].title.simplified());
         entry.siblings->removeAt(entry.index);
     }
     Q_EMIT outlineEdited(proposed, description);
+}
+
+std::optional<int> OutlinePane::chooseTargetPage(const OutlineEntry& entry, int currentPage, int pageCount)
+{
+    if (!m_writable || !entry.id || pageCount < 1) return {};
+    const auto generation = m_generation;
+    const bool local = entry.page >= 0 && entry.page < pageCount;
+    const bool hasCurrent = currentPage >= 0 && currentPage < pageCount;
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("修改书签目标页"));
+    auto* form = new QFormLayout(&dialog);
+    const auto plainLabel = [&](const QString& text) {
+        auto* label = new QLabel(&dialog);
+        label->setTextFormat(Qt::PlainText);
+        label->setWordWrap(true);
+        label->setText(text);
+        return label;
+    };
+    const QString title = entry.title.isEmpty() ? QStringLiteral("未命名目录项") : entry.title.simplified();
+    auto* name = plainLabel(dialog.fontMetrics().elidedText(title, Qt::ElideMiddle, 290));
+    name->setAccessibleName(title);
+    form->addRow(QStringLiteral("书签"), name);
+    form->addRow(QStringLiteral("原目标"), plainLabel(local ? QStringLiteral("第 %1 页").arg(entry.page + 1)
+                                                          : QStringLiteral("没有可定位的本文页码")));
+
+    // Validate the entire input. A spin box may silently restore or clamp an
+    // invalid number on focus loss before the user presses Apply.
+    auto* page = new QLineEdit(&dialog);
+    page->setAccessibleName(QStringLiteral("目标页码"));
+    page->setInputMethodHints(Qt::ImhDigitsOnly);
+    page->setPlaceholderText(QStringLiteral("1 至 %1").arg(pageCount));
+    if (local || hasCurrent) page->setText(QString::number((local ? entry.page : currentPage) + 1));
+    auto* pageRow = new QHBoxLayout;
+    pageRow->addWidget(page, 1);
+    pageRow->addWidget(plainLabel(QStringLiteral("共 %1 页").arg(pageCount)));
+    if (hasCurrent) {
+        auto* useCurrent = new QPushButton(QStringLiteral("使用当前页 (%1)").arg(currentPage + 1), &dialog);
+        useCurrent->setAutoDefault(false);
+        pageRow->addWidget(useCurrent);
+        connect(useCurrent, &QPushButton::clicked, &dialog, [page, currentPage] {
+            page->setText(QString::number(currentPage + 1));
+            page->setFocus();
+            page->selectAll();
+        });
+    }
+    form->addRow(QStringLiteral("目标页"), pageRow);
+    auto* hint = plainLabel(QString());
+    form->addRow(hint);
+    QCheckBox* confirm = nullptr;
+    const auto warning = replacementWarning(entry.targetKind);
+    if (!warning.isEmpty()) {
+        form->addRow(plainLabel(warning));
+        confirm = new QCheckBox(QStringLiteral("确认替换此书签的原目标"), &dialog);
+        confirm->setAccessibleDescription(warning);
+        form->addRow(confirm);
+    }
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    auto* apply = buttons->button(QDialogButtonBox::Ok);
+    apply->setText(QStringLiteral("应用"));
+    apply->setDefault(true);
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    form->addRow(buttons);
+
+    const auto targetPage = [page, pageCount] {
+        const auto value = page->text().trimmed();
+        if (value.isEmpty() || !std::all_of(value.cbegin(), value.cend(), [](QChar c) {
+                return c >= QLatin1Char('0') && c <= QLatin1Char('9');
+            })) return -1;
+        bool ok = false;
+        const int number = value.toInt(&ok);
+        return ok && number > 0 && number <= pageCount ? number - 1 : -1;
+    };
+    const auto refresh = [&] {
+        const int target = targetPage();
+        const bool unchanged = target == entry.page && entry.targetKind == OutlineTargetKind::WholePage;
+        if (target < 0) hint->setText(QStringLiteral("请输入 1 至 %1 之间的整数.").arg(pageCount));
+        else if (unchanged) hint->setText(QStringLiteral("书签已指向该页的整页视图."));
+        else hint->setText(QStringLiteral("将此书签改为跳转到第 %1 页的整页视图.").arg(target + 1));
+        apply->setEnabled(target >= 0 && !unchanged && (!confirm || confirm->isChecked()));
+    };
+    connect(page, &QLineEdit::textChanged, &dialog, refresh);
+    if (confirm) connect(confirm, &QCheckBox::toggled, &dialog, refresh);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    refresh();
+    dialog.resize(420, dialog.sizeHint().height());
+    page->setFocus();
+    page->selectAll();
+    if (dialog.exec() != QDialog::Accepted || !apply->isEnabled() || !m_writable || generation != m_generation)
+        return {};
+    return targetPage();
 }
 
 void OutlinePane::offerMove(quint64 sourceId, quint64 targetId, DropPlace place)

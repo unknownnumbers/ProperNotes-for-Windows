@@ -102,6 +102,7 @@ private:
     void insertPaperPage(int index, int referencePage);
     void showPageActions(const QPoint& position);
     void addOutlineEntry();
+    void changeOutlineTarget(const OutlineEntry& entry);
     void editOutline(const OutlineTree& outline, const QString& description);
     bool canEditStructure() const;
     void refreshOutlinePane();

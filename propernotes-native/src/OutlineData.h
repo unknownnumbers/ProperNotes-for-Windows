@@ -32,12 +32,17 @@ struct OutlineDestination {
     bool operator==(const OutlineDestination&) const = default;
 };
 
+// Resolved page/position alone cannot tell a named destination or an action
+// from a plain page jump. Only an explicit target edit may replace either.
+enum class OutlineTargetKind { WholePage, View, Named, Action, Unset, Unknown };
+
 struct OutlineEntry {
     quint64 id = 0; // Zero requests a new entry. Existing IDs are document-local.
     QString title;
     int page = -1;
     QVector<OutlineEntry> children;
     std::optional<OutlineDestination> destination;
+    OutlineTargetKind targetKind = OutlineTargetKind::Unknown;
     bool operator==(const OutlineEntry& other) const;
 };
 
@@ -46,7 +51,7 @@ using OutlineTree = QVector<OutlineEntry>;
 inline bool OutlineEntry::operator==(const OutlineEntry& other) const
 {
     return id == other.id && title == other.title && page == other.page &&
-           destination == other.destination && children == other.children;
+           destination == other.destination && targetKind == other.targetKind && children == other.children;
 }
 
 // PDF4QT writes PDF real numbers to five fractional digits. Compaction may
@@ -78,6 +83,7 @@ inline bool equivalentOutline(const OutlineTree& lhs, const OutlineTree& rhs)
     if (lhs.size() != rhs.size()) return false;
     for (qsizetype i = 0; i < lhs.size(); ++i) {
         if (lhs[i].title != rhs[i].title || lhs[i].page != rhs[i].page ||
+            (lhs[i].id != 0 && lhs[i].targetKind != rhs[i].targetKind) ||
             !equivalentDestination(lhs[i].destination, rhs[i].destination) ||
             !equivalentOutline(lhs[i].children, rhs[i].children)) return false;
     }

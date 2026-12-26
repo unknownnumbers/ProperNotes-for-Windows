@@ -47,6 +47,7 @@ public:
     OutlineTree outline() const;
     bool outlineEditable() const;
     bool setOutline(const OutlineTree& tree);
+    bool setOutlineTarget(const OutlineEntry& expected, int page, const QUuid& expectedRevision);
     std::optional<PdfLink> linkAt(int pageIndex, const QPointF& pdfPoint) const;
     bool setLinkTarget(int sourcePage, const PdfLink& expected, const QString& uri, int targetPage = -1);
 

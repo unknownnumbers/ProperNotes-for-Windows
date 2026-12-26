@@ -2720,6 +2720,32 @@ bool PdfDocument::setLinkTarget(int sourcePage, const PdfLink& expected, const Q
     return false;
 }
 
+bool PdfDocument::setOutlineTarget(const OutlineEntry& expected, int page, const QUuid& expectedRevision)
+{
+    try {
+        if (isReadOnly()) fail(readOnlyReason());
+        if (!expected.id || expectedRevision != structureRevision())
+            fail(QStringLiteral("目录已变化, 请重新选择书签."));
+        if (page < 0 || page >= pageCount())
+            fail(QStringLiteral("请输入本文中有效的页码."));
+        if (expected.page == page && expected.targetKind == OutlineTargetKind::WholePage)
+            fail(QStringLiteral("书签已指向该页的整页视图."));
+
+        const auto& original = d->state->base;
+        auto changed = stageStructure(*d->state, retargetPdfOutlineEntry(original, expected, page));
+        retireStructureObjects(*changed, original, reachableObjects(changed->base));
+        d->state = std::move(changed);
+        d->modified = true;
+        d->error.clear();
+        return true;
+    } catch (const pdf::PDFException& exception) {
+        d->error = exception.getMessage();
+    } catch (const std::exception& exception) {
+        d->error = QString::fromUtf8(exception.what());
+    }
+    return false;
+}
+
 bool PdfDocument::setOutline(const OutlineTree& tree)
 {
     try {

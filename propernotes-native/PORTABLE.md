@@ -17,6 +17,19 @@ the new program folder. Existing backup files stay in their original locations.
 
 ### Outline and quick page editing
 
+To change a bookmark's destination, right-click the entry in Outline or
+select it and press Shift+F10. Choose
+**Change target page** (`修改目标页...`). The field starts at the bookmark's page
+when available. Enter a page number starting at 1, or use **Use current page**
+to fill it in without leaving your reading position. Check the replacement
+notice if shown, then choose **Apply**. Esc cancels the edit.
+
+This sets a whole-page destination for this bookmark only. It replaces any
+previous view, named destination reference or action on the selected entry.
+The shared destination, title, children and order are preserved. Use Ctrl+Z
+or Ctrl+Y to undo or redo. Save the PDF with Ctrl+S to keep the change.
+Your optional zoom override for `/Fit` bookmarks also applies to these entries.
+
 In Pan mode, click or tap a PDF link to see its actions. For a web link, choose
 Open web page or copy its address. For an internal link, choose the destination
 page. Copy displayed text reads text from the link area when available. Choose
@@ -404,6 +417,10 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 ### 目錄與快速頁面操作
 
+在目錄項目上按右鍵, 或選取後按 Shift+F10, 選 `修改目标页...`. 能定位原目標時會先顯示原頁碼. 輸入從 1 開始的頁碼, 或按 `使用当前页` 填入目前頁碼, 閱讀位置保持不變. 若有替換提示, 核對後勾選確認, 再按 `应用`. 按 Esc 取消.
+
+只有這一筆書籤會改為整頁跳轉. 原來的視角、命名目標參照或動作會被替換, 共用目標、標題、子項和順序保留. Ctrl+Z 復原, Ctrl+Y 重做, Ctrl+S 儲存到 PDF. 若開啟對 `/Fit` 書籤套用縮放偏好, 跳轉時也會沿用該偏好.
+
 左側各有「目錄」「頁面」「批注」圖示。面板頂列左側直接顯示可點選的分頁，右側保留「⋯」、浮動／停靠及關閉按鈕。拖分頁可移動單一欄目，拖頂列空白處可移動整組。當另一個面板亮起並顯示「松开后合并为标签」，放開即可合併。也可點「⋯」選擇合併目標，或從左側圖示重新打開已關閉的欄目。
 
 在平移模式點選 PDF 連結，可開啟網頁、複製網址、跳到文件內的目標，或複製連結區域的文字。批註時也可在連結上按右鍵。「修正链接…」可修改網址或目標頁，支援復原、重做及儲存。
@@ -548,6 +565,10 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 保留新旧便携版的原目录名，把它们放在同一个父目录下。新版没有设置文件时，首次打开会继承旧版的应用设置，并存进新版目录。从只能继承收藏的旧版升级时，程序可以用更早的自定义设置补齐默认项。新版已有的设置优先。启动时恢复标签的开关也会继承。备份设置随之继承，默认 `Backups` 对应新版目录，已有备份文件留在原处。
 
 ### 目录与快捷页面操作
+
+右键点击目录项, 或选中后按 Shift+F10, 选择 `修改目标页...`. 能定位原目标时会先显示原页码. 输入从 1 开始的页码, 或点 `使用当前页` 填入当前页码, 阅读位置保持不变. 如有替换提示, 核对后勾选确认, 再点 `应用`. 按 Esc 取消.
+
+只有这条书签会改为整页跳转. 原来的视角、命名目标引用或动作会被替换, 共享目标、标题、子项和顺序保留. Ctrl+Z 撤销, Ctrl+Y 重做, Ctrl+S 保存到 PDF. 如果开启了对 `/Fit` 书签应用缩放偏好, 跳转时也会沿用该偏好.
 
 左侧各有「目录」「页面」「批注」图标。面板顶栏左侧直接显示可点击的标签，右侧保留「⋯」、悬浮／停靠和关闭按钮。拖标签可移动单个栏目，拖顶栏空白处可移动整组。当另一个面板亮起并显示「松开后合并为标签」，松手即可合并。也可点「⋯」选择合并目标，或从左侧图标重新打开已关闭的栏目。
 

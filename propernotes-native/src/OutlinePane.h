@@ -19,11 +19,13 @@ public:
     void setOutline(const OutlineTree& outline, bool writable);
     void clearOutline();
     void setWritable(bool writable);
+    std::optional<int> chooseTargetPage(const OutlineEntry& entry, int currentPage, int pageCount);
     QSize minimumSizeHint() const override;
 
 signals:
     void addRequested();
     void entryActivated(const propernotes::OutlineEntry& entry);
+    void targetChangeRequested(const propernotes::OutlineEntry& entry);
     void outlineEdited(const OutlineTree& proposed, const QString& description);
 
 protected:

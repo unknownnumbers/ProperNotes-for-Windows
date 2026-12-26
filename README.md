@@ -8,6 +8,12 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 ## Native preview (0.3.x)
 
+0.3.34 lets you right-click a bookmark in Outline and change its target page. Enter a page number or use the current page. Undo, redo and saving preserve the bookmark title and its place in the tree.
+
+0.3.34 可在目錄中右鍵點選書籤, 輸入新的目標頁碼或使用目前頁面. 標題和層級保持不變, 可復原、重做並儲存至 PDF.
+
+0.3.34 可在目录中右键点击书签, 输入新的目标页码或使用当前页. 标题和层级保持不变, 可撤销、重做并保存到 PDF.
+
 0.3.33 closes floating panels when their reader exits. Tap an embedded PDF link to open a web address or jump within the document, copy the address or label, or edit its target. Target changes support undo, redo and saving.
 
 0.3.33 在閱讀器退出時一併收起浮動面板。點選 PDF 連結可開啟網頁、跳到文件內的位置、複製網址或顯示文字，也可修正目標。修正可復原、重做並儲存。
