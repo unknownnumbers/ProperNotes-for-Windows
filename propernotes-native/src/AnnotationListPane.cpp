@@ -35,12 +35,16 @@ AnnotationListPane::AnnotationListPane(QWidget* parent) : QWidget(parent)
     filters->addRow(QStringLiteral("范围"), m_scope);
     m_kind = new QComboBox;
     m_kind->addItem(QStringLiteral("全部类型"), -1);
-    for (const Kind kind : {Kind::Pen, Kind::Highlighter, Kind::TextBox, Kind::Highlight,
+    for (const Kind kind : {Kind::Pen, Kind::Highlighter, Kind::TextBox, Kind::Note, Kind::Highlight,
                            Kind::Underline, Kind::Squiggly, Kind::StrikeOut, Kind::Line,
                            Kind::Arrow, Kind::Rectangle, Kind::Ellipse})
         m_kind->addItem(kindName(kind), int(kind));
     m_kind->setAccessibleName(QStringLiteral("批注类型"));
     filters->addRow(QStringLiteral("类型"), m_kind);
+    m_lockFilter = new QComboBox;
+    m_lockFilter->addItems({QStringLiteral("全部状态"), QStringLiteral("已锁定"), QStringLiteral("未锁定")});
+    m_lockFilter->setAccessibleName(QStringLiteral("批注锁定状态"));
+    filters->addRow(QStringLiteral("锁定"), m_lockFilter);
     layout->addWidget(m_filters);
     m_compactMenu = new QToolButton(this);
     m_compactMenu->setText(QStringLiteral("筛选"));
@@ -91,6 +95,7 @@ AnnotationListPane::AnnotationListPane(QWidget* parent) : QWidget(parent)
     };
     connect(m_scope, &QComboBox::currentIndexChanged, this, filterChanged);
     connect(m_kind, &QComboBox::currentIndexChanged, this, filterChanged);
+    connect(m_lockFilter, &QComboBox::currentIndexChanged, this, filterChanged);
     connect(m_previous, &QPushButton::clicked, this, [this] {
         m_offset = std::max<qsizetype>(0, m_offset - EntriesPerGroup);
         rebuildRows(false);
@@ -115,7 +120,7 @@ void AnnotationListPane::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
     const int fullWidth = std::max({180, m_filters->sizeHint().width(), m_paging->sizeHint().width()});
-    const bool compact = width() < fullWidth || height() < 190;
+    const bool compact = width() < fullWidth || height() < std::max(220, m_filters->sizeHint().height() + 120);
     if (compact == m_compact) return;
     m_compact = compact;
     m_filters->setVisible(!compact);
@@ -146,6 +151,7 @@ void AnnotationListPane::setupCompactMenu()
     };
     addChoices(QStringLiteral("范围"), m_scope);
     addChoices(QStringLiteral("类型"), m_kind);
+    addChoices(QStringLiteral("锁定"), m_lockFilter);
     menu->addSeparator();
     auto* count = menu->addAction(QString());
     count->setEnabled(false);
@@ -163,6 +169,7 @@ QString AnnotationListPane::kindName(Kind kind)
     case Kind::Pen: return QStringLiteral("笔迹");
     case Kind::Highlighter: return QStringLiteral("自由荧光笔");
     case Kind::TextBox: return QStringLiteral("文字框");
+    case Kind::Note: return QStringLiteral("便笺");
     case Kind::Highlight: return QStringLiteral("正文高亮");
     case Kind::Underline: return QStringLiteral("下划线");
     case Kind::Squiggly: return QStringLiteral("波浪线");
@@ -207,7 +214,7 @@ QVector<AnnotationListPane::Entry> AnnotationListPane::pageEntries(int page, con
         QString snippet = box.text.left(120).simplified();
         if (!snippet.isEmpty() && snippet.at(snippet.size() - 1).isHighSurrogate()) snippet.chop(1);
         if (box.text.size() > 120) snippet.append(QChar(0x2026));
-        entries.append({page, box.id, Kind::TextBox, std::move(snippet), box.locked});
+        entries.append({page, box.id, box.isNote() ? Kind::Note : Kind::TextBox, std::move(snippet), box.locked});
     }
     return entries;
 }
@@ -275,6 +282,13 @@ void AnnotationListPane::scheduleRefresh()
     if (m_presented && isVisible()) m_refreshTimer.start();
 }
 
+void AnnotationListPane::setAnnotationsVisible(bool visible)
+{
+    if (visible == m_annotationsVisible) return;
+    m_annotationsVisible = visible;
+    rebuildRows(false);
+}
+
 void AnnotationListPane::setPanelPresented(bool presented)
 {
     m_presented = presented;
@@ -294,6 +308,7 @@ void AnnotationListPane::rebuildRows(bool locateSelection)
     m_dirty = false;
     m_filtered.clear();
     const int kind = m_kind->currentData().toInt();
+    const int lock = m_lockFilter->currentIndex();
     auto firstPage = m_entriesByPage.cbegin();
     auto endPage = m_entriesByPage.cend();
     if (m_scope->currentIndex() == 1) {
@@ -301,8 +316,9 @@ void AnnotationListPane::rebuildRows(bool locateSelection)
         endPage = firstPage;
         if (endPage != m_entriesByPage.cend()) ++endPage;
     }
-    for (auto it = firstPage; it != endPage; ++it) {
+    for (auto it = firstPage; m_annotationsVisible && it != endPage; ++it) {
         for (const auto& entry : it.value()) {
+            if (lock != 0 && entry.locked != (lock == 1)) continue;
             if (kind < 0 || kind == int(entry.kind)) m_filtered.append(entry);
         }
     }
@@ -331,6 +347,7 @@ void AnnotationListPane::rebuildRows(bool locateSelection)
     updateRowLabels();
     m_scope->setEnabled(m_hasDocument);
     m_kind->setEnabled(m_hasDocument);
+    m_lockFilter->setEnabled(m_hasDocument);
     m_compactMenu->setEnabled(m_hasDocument);
     m_previous->setEnabled(m_offset > 0);
     m_next->setEnabled(end < m_filtered.size());
@@ -360,14 +377,16 @@ void AnnotationListPane::updateRowLabels()
 void AnnotationListPane::updateMessages()
 {
     const QString full = !m_hasDocument ? QStringLiteral("打开 PDF 后可查看批注。")
+        : !m_annotationsVisible ? QStringLiteral("批注已隐藏. 可在阅读菜单恢复显示.")
         : m_count->text().isEmpty() ? QStringLiteral("正在整理批注…")
         : m_scope->currentIndex() == 1 ? QStringLiteral("当前页没有符合条件的批注。")
                                        : QStringLiteral("此 PDF 没有符合条件的批注。");
     m_empty->setToolTip(full);
     m_empty->setAccessibleDescription(full);
-    if (!m_compact || m_count->text().isEmpty()) m_empty->setText(full);
+    if (!m_annotationsVisible || !m_compact || m_count->text().isEmpty()) m_empty->setText(full);
     else m_empty->setText(m_hasDocument ? QStringLiteral("无匹配批注") : QStringLiteral("请打开 PDF"));
-    const QString status = QStringLiteral("%1 · %2\n%3").arg(m_scope->currentText(), m_kind->currentText(), m_count->text());
+    const QString status = QStringLiteral("%1 · %2 · %3\n%4").arg(m_scope->currentText(), m_kind->currentText(),
+        m_lockFilter->currentText(), m_count->text());
     m_compactMenu->setToolTip(status);
     m_compactMenu->setAccessibleDescription(status);
 }

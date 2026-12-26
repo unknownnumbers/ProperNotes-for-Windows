@@ -30,6 +30,7 @@ QString kind(InkCanvas::Tool tool)
     case InkCanvas::Tool::Highlighter: return QStringLiteral("freehand-highlighter");
     case InkCanvas::Tool::ObjectEraser: return QStringLiteral("eraser");
     case InkCanvas::Tool::TextBox: return QStringLiteral("text-box");
+    case InkCanvas::Tool::Note: return QStringLiteral("page-note");
     case InkCanvas::Tool::Select: return QStringLiteral("select");
     case InkCanvas::Tool::Pan: return QStringLiteral("pan");
     case InkCanvas::Tool::Line:
@@ -78,7 +79,9 @@ QJsonObject styleJson(const FavoriteTool& favorite)
         return {{"mode",t.eraserMode},{"radiusPt",t.eraserRadiusPt},{"singleUse",t.eraserSingleUse}};
     if (favorite.tool == InkCanvas::Tool::TextBox)
         return {{"color",favorite.color.name(QColor::HexRgb)},{"opacity",t.opacity},
-                {"family",t.textFamily},{"sizePt",t.textSizePt},{"singleUse",t.textSingleUse}};
+                {"family",t.textFamily},{"sizePt",t.textSizePt},{"singleUse",t.textSingleUse},
+                {"bold",t.textBold},{"italic",t.textItalic}};
+    if (favorite.tool == InkCanvas::Tool::Note) return noteStyleJson(t.note);
     if (favorite.tool == InkCanvas::Tool::Select)
         return {{"lassoSelection", favorite.lassoSelection}};
     if (const auto shape = InkCanvas::shapeKind(favorite.tool))
@@ -153,6 +156,12 @@ FavoriteTool captureFavorite(InkCanvas::Tool tool, const ToolPreferences& source
         result.tools.textFamily = source.textFamily;
         result.tools.textSizePt = source.textSizePt;
         result.tools.textSingleUse = source.textSingleUse;
+        result.tools.textBold = source.textBold;
+        result.tools.textItalic = source.textItalic;
+    } else if (tool == InkCanvas::Tool::Note) {
+        result.tools.note = source.note;
+        result.color = source.note.foreground;
+        result.color.setAlpha(255);
     } else if (const auto shape = InkCanvas::shapeKind(tool)) {
         result.tools.shapeToolPreference(*shape) = source.shapeToolPreference(*shape);
     }
@@ -181,6 +190,10 @@ void applyFavorite(const FavoriteTool& favorite, ToolPreferences& tools, QColor&
         tools.textFamily = favorite.tools.textFamily;
         tools.textSizePt = favorite.tools.textSizePt;
         tools.textSingleUse = favorite.tools.textSingleUse;
+        tools.textBold = favorite.tools.textBold;
+        tools.textItalic = favorite.tools.textItalic;
+    } else if (favorite.tool == InkCanvas::Tool::Note) {
+        tools.note = favorite.tools.note;
     } else if (const auto shape = InkCanvas::shapeKind(favorite.tool)) {
         tools.shapeToolPreference(*shape) = favorite.tools.shapeToolPreference(*shape);
     }
@@ -193,6 +206,7 @@ QString favoriteToolName(InkCanvas::Tool tool)
     case InkCanvas::Tool::Highlighter: return QStringLiteral("自由荧光笔");
     case InkCanvas::Tool::ObjectEraser: return QStringLiteral("橡皮");
     case InkCanvas::Tool::TextBox: return QStringLiteral("文字框");
+    case InkCanvas::Tool::Note: return QStringLiteral("便笺");
     case InkCanvas::Tool::Select: return QStringLiteral("框选 / 移动");
     case InkCanvas::Tool::Pan: return QStringLiteral("平移");
     case InkCanvas::Tool::TextSelect: return QStringLiteral("选文字");
@@ -227,7 +241,10 @@ QString favoriteDescription(const FavoriteTool& favorite)
     else if (favorite.tool == InkCanvas::Tool::ObjectEraser)
         detail += QStringLiteral(" · %1 · 半径 %2 pt").arg(favorite.tools.eraserMode == QStringLiteral("partial") ? QStringLiteral("局部") : QStringLiteral("整笔"))
             .arg(favorite.tools.eraserRadiusPt);
-    else if (favorite.tool == InkCanvas::Tool::TextBox)
+    else if (favorite.tool == InkCanvas::Tool::Note) {
+        const auto& n = favorite.tools.note;
+        detail += QStringLiteral(" · %1 %2 pt · 底色 %3").arg(n.family).arg(n.sizePt).arg(n.background.name());
+    } else if (favorite.tool == InkCanvas::Tool::TextBox)
         detail += QStringLiteral(" · %1 %2 pt · %3% 不透明度").arg(favorite.tools.textFamily).arg(favorite.tools.textSizePt).arg(qRound(favorite.tools.opacity*100));
     else if (const auto shape = InkCanvas::shapeKind(favorite.tool)) {
         const auto& style = favorite.tools.shapeToolPreference(*shape).style;
@@ -243,6 +260,7 @@ QString favoriteDescription(const FavoriteTool& favorite)
     case InkCanvas::Tool::Highlighter: single = favorite.tools.highlighterSingleUse; break;
     case InkCanvas::Tool::ObjectEraser: single = favorite.tools.eraserSingleUse; break;
     case InkCanvas::Tool::TextBox: single = favorite.tools.textSingleUse; break;
+    case InkCanvas::Tool::Note: single = favorite.tools.note.singleUse; break;
     default: break;
     }
     if (const auto shape = InkCanvas::shapeKind(favorite.tool)) single = favorite.tools.shapeToolPreference(*shape).singleUse;
@@ -292,6 +310,7 @@ bool validFavoriteTools(const QVector<FavoriteTool>& favorites, QString* error)
         if (f.tool == InkCanvas::Tool::ObjectEraser &&
             ((f.tools.eraserMode!=QStringLiteral("whole") && f.tools.eraserMode!=QStringLiteral("partial")) ||
              !std::isfinite(f.tools.eraserRadiusPt) || f.tools.eraserRadiusPt<1 || f.tools.eraserRadiusPt>100)) return fail();
+        if (f.tool == InkCanvas::Tool::Note && !validNoteStyle(f.tools.note)) return fail();
         if (f.tool == InkCanvas::Tool::TextBox && (!safeName(f.tools.textFamily,160) ||
             !std::isfinite(f.tools.textSizePt) || f.tools.textSizePt<4 || f.tools.textSizePt>144)) return fail();
         if (const auto shape = InkCanvas::shapeKind(f.tool)) {
@@ -326,6 +345,7 @@ bool readFavoriteTools(const QJsonArray& array, QVector<FavoriteTool>& favorites
         const QString tool=object.value("tool").toString();
         if(tool=="pen")f.tool=InkCanvas::Tool::Pen;else if(tool=="eraser")f.tool=InkCanvas::Tool::ObjectEraser;
         else if (tool == "freehand-highlighter" && settingsVersion >= 5) f.tool = InkCanvas::Tool::Highlighter;
+        else if (tool == "page-note" && settingsVersion >= 24) f.tool = InkCanvas::Tool::Note;
         else if(tool=="text-box")f.tool=InkCanvas::Tool::TextBox;else if(tool=="select")f.tool=InkCanvas::Tool::Select;
         else if(tool=="pan")f.tool=InkCanvas::Tool::Pan;
         else if(tool=="text-review")f.tool=InkCanvas::Tool::TextSelect;
@@ -368,8 +388,19 @@ bool readFavoriteTools(const QJsonArray& array, QVector<FavoriteTool>& favorites
             if(!exactKeys(style,{"mode","radiusPt","singleUse"})||!style.value("mode").isString()||
                 !number(style,"radiusPt",1,100)||!style.value("singleUse").isBool())return false;
             f.tools.eraserMode=style.value("mode").toString();f.tools.eraserRadiusPt=style.value("radiusPt").toDouble();f.tools.eraserSingleUse=style.value("singleUse").toBool();
+        } else if (f.tool == InkCanvas::Tool::Note) {
+            if (!readNoteStyle(style, f.tools.note)) return false;
+            f.color = f.tools.note.foreground;
+            f.color.setAlpha(255);
         }else if(f.tool==InkCanvas::Tool::TextBox){
-            if(!exactKeys(style,{"color","opacity","family","sizePt","singleUse"})||!readColor(style,f.color)||
+            QStringList keys{"color","opacity","family","sizePt","singleUse"};
+            if (settingsVersion >= 24) {
+                keys << QStringLiteral("bold") << QStringLiteral("italic");
+                if (!style.value("bold").isBool() || !style.value("italic").isBool()) return false;
+                f.tools.textBold = style.value("bold").toBool();
+                f.tools.textItalic = style.value("italic").toBool();
+            }
+            if(!exactKeys(style,keys)||!readColor(style,f.color)||
                 !number(style,"opacity",0,1)||!style.value("family").isString()||!number(style,"sizePt",4,144)||!style.value("singleUse").isBool())return false;
             f.tools.opacity=style.value("opacity").toDouble();f.tools.textFamily=style.value("family").toString();f.tools.textSizePt=style.value("sizePt").toDouble();f.tools.textSingleUse=style.value("singleUse").toBool();
         } else if (f.tool == InkCanvas::Tool::Select && settingsVersion >= 17) {

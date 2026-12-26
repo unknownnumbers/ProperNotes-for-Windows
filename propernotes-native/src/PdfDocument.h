@@ -80,7 +80,7 @@ public:
     QSizeF pageSize(int pageIndex) const;
     QRectF pageRect(int pageIndex) const;
     QTransform pageToDisplayTransform(int pageIndex) const;
-    RenderedPage renderPage(int pageIndex, qreal pixelsPerPoint);
+    RenderedPage renderPage(int pageIndex, qreal pixelsPerPoint, bool showAnnotations = true);
     PdfTextPage extractTextPage(int pageIndex, const std::atomic_bool* cancelled = nullptr) const;
     PageAnnotations annotations(int pageIndex) const;
     // Atomically validates this page together with all other pages. UUIDs are

@@ -107,7 +107,7 @@ public:
         setMinimumWidth(360);auto* box=new QVBoxLayout(this);m_form=new QFormLayout;m_form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         m_name=new QLineEdit(initial.name);m_name->setMaxLength(80);m_form->addRow(QStringLiteral("预设名称"),m_name);
         m_kind=new QComboBox;
-        for(auto kind:{InkCanvas::Tool::Pen,InkCanvas::Tool::Highlighter,InkCanvas::Tool::ObjectEraser,InkCanvas::Tool::TextBox,InkCanvas::Tool::TextSelect})m_kind->addItem(favoriteToolName(kind),int(kind));
+        for(auto kind:{InkCanvas::Tool::Pen,InkCanvas::Tool::Highlighter,InkCanvas::Tool::ObjectEraser,InkCanvas::Tool::TextBox,InkCanvas::Tool::Note,InkCanvas::Tool::TextSelect})m_kind->addItem(favoriteToolName(kind),int(kind));
         m_kind->addItem(uiIcon(QStringLiteral("select"),palette()),favoriteToolName(InkCanvas::Tool::Select),int(InkCanvas::Tool::Select));
         m_kind->addItem(uiIcon(QStringLiteral("lasso"),palette()),QStringLiteral("套索圈选"),LassoChoice);
         m_kind->addItem(favoriteToolName(InkCanvas::Tool::Pan),int(InkCanvas::Tool::Pan));
@@ -129,6 +129,10 @@ public:
         m_radius=new QDoubleSpinBox;m_radius->setRange(1,100);m_radius->setSuffix(QStringLiteral(" pt"));m_form->addRow(QStringLiteral("橡皮半径"),m_radius);
         m_family=new QFontComboBox;m_form->addRow(QStringLiteral("字体"),m_family);
         m_size=new QDoubleSpinBox;m_size->setRange(4,144);m_size->setSuffix(QStringLiteral(" pt"));m_form->addRow(QStringLiteral("字号"),m_size);
+        m_bold = new QCheckBox(QStringLiteral("粗体"));
+        m_italic = new QCheckBox(QStringLiteral("斜体"));
+        m_form->addRow(m_bold);
+        m_form->addRow(m_italic);
         m_continuous=new QCheckBox(QStringLiteral("持续使用"));m_form->addRow(m_continuous);
         auto* body=new QWidget;body->setLayout(m_form);auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);scroll->setWidget(body);box->addWidget(scroll,1);
         auto* buttons=new QDialogButtonBox;
@@ -157,6 +161,24 @@ public:
         QString name=m_name->text().trimmed();if(name.isEmpty())name=m_kind->currentText();FavoriteTool result;
         if(selected>=MarkupOffset){result=captureReviewFavorite(TextMarkupKind(selected-MarkupOffset),m_color,name,single);result.tools.opacity=std::clamp(tools.opacity,1.0/255,1.0);}
         else{const auto tool=toolForChoice(selected);if(tool==InkCanvas::Tool::Highlighter){tools.highlighterColor=m_color;tools.highlighterWidthPt=m_width->value();tools.highlighterOpacity=qRound(m_opacity->value());tools.highlighterSingleUse=single;}
+            if (tool == InkCanvas::Tool::Note) {
+                auto& n = tools.note;
+                const int originalAlpha = n.foreground.alpha();
+                const int originalFillAlpha = n.background.alpha();
+                n.foreground = m_color;
+                n.foreground.setAlpha(std::clamp(qRound(opacityValue(originalAlpha / 255.0) * 255), 1, 255));
+                n.background = m_fillColor;
+                n.background.setAlpha(m_fillOpacity->value() == std::max(1, qRound(originalFillAlpha * 100.0 / 255))
+                    ? originalFillAlpha : qRound(m_fillOpacity->value() * 255 / 100.0));
+                n.family = tools.textFamily;
+                n.sizePt = tools.textSizePt;
+                n.bold = m_bold->isChecked();
+                n.italic = m_italic->isChecked();
+                n.singleUse = single;
+            } else if (tool == InkCanvas::Tool::TextBox) {
+                tools.textBold = m_bold->isChecked();
+                tools.textItalic = m_italic->isChecked();
+            }
             if(const auto shape=InkCanvas::shapeKind(tool)){
                 const auto& originalStyle=m_original.tools.shapeToolPreference(*shape).style;
                 auto& pref=tools.shapeToolPreference(*shape);pref.singleUse=single;pref.style.widthPt=m_width->value();pref.style.strokeColor=m_color;
@@ -180,18 +202,39 @@ private:
     void loadKind(bool original) {
         const int selection=m_kind->currentData().toInt();const bool markup=selection>=MarkupOffset;
         const auto tool=toolForChoice(selection);const auto shape=InkCanvas::shapeKind(tool);
-        const bool pen=tool==InkCanvas::Tool::Pen,highlighter=tool==InkCanvas::Tool::Highlighter,eraser=tool==InkCanvas::Tool::ObjectEraser,text=tool==InkCanvas::Tool::TextBox,fill=shape&&isAreaShape(*shape);
+        const bool pen=tool==InkCanvas::Tool::Pen,highlighter=tool==InkCanvas::Tool::Highlighter,eraser=tool==InkCanvas::Tool::ObjectEraser,note=tool==InkCanvas::Tool::Note;
+        const bool text = note || tool == InkCanvas::Tool::TextBox;
+        const bool fill = note || (shape && isAreaShape(*shape));
+        m_form->setRowVisible(m_bold, text);
+        m_form->setRowVisible(m_italic, text);
+        m_fillOpacity->setMinimum(note ? 1 : 0);
+        m_fillOpacity->setSpecialValueText(note ? QString() : QStringLiteral("无填充"));
         m_form->setRowVisible(m_colorButton,pen||highlighter||text||markup||shape.has_value());m_form->setRowVisible(m_width,pen||highlighter||shape.has_value());m_form->setRowVisible(m_opacity,pen||highlighter||text||markup||shape.has_value());m_form->setRowVisible(m_fillButton,fill);m_form->setRowVisible(m_fillOpacity,fill);m_form->setRowVisible(m_pressure,pen);m_form->setRowVisible(m_sensitivity,pen);m_form->setRowVisible(m_mode,eraser);m_form->setRowVisible(m_radius,eraser);m_form->setRowVisible(m_family,text);m_form->setRowVisible(m_size,text);m_form->setRowVisible(m_continuous,pen||highlighter||eraser||text||markup||shape.has_value());
-        m_width->setRange(highlighter?MinHighlighterWidthPt:0.5,highlighter?MaxHighlighterWidthPt:24);m_opacity->setDecimals(highlighter||shape?0:2);m_opacity->setRange(highlighter||shape?1.0:markup?100.0/255:0.0,100);
+        m_width->setRange(highlighter?MinHighlighterWidthPt:0.5,highlighter?MaxHighlighterWidthPt:24);m_opacity->setDecimals(highlighter||shape?0:2);m_opacity->setRange(highlighter||shape?1.0:(markup || note)?100.0/255:0.0,100);
         const auto& t=m_original.tools;bool single=false;m_color=m_original.color;m_width->setValue(original?m_original.widthPt:2.5);m_opacity->setValue(t.opacity*100);
         m_pressure->setChecked(t.pressureEnabled);m_sensitivity->setValue(t.pressureSensitivity);m_mode->setCurrentIndex(m_mode->findData(t.eraserMode));m_radius->setValue(t.eraserRadiusPt);m_family->setCurrentFont(QFont(t.textFamily));m_size->setValue(t.textSizePt);
         if(pen)single=t.penSingleUse;if(highlighter){m_color=t.highlighterColor;m_width->setValue(t.highlighterWidthPt);m_opacity->setValue(t.highlighterOpacity);single=t.highlighterSingleUse;}if(eraser)single=t.eraserSingleUse;if(text)single=t.textSingleUse;if(markup)single=original&&m_original.reviewSingleUse;
+        m_bold->setChecked(note ? t.note.bold : t.textBold);
+        m_italic->setChecked(note ? t.note.italic : t.textItalic);
+        if (note) {
+            m_color = t.note.foreground;
+            m_color.setAlpha(255);
+            m_fillColor = t.note.background;
+            m_fillColor.setAlpha(255);
+            m_opacity->setValue(t.note.foreground.alphaF() * 100);
+            m_fillOpacity->setValue(qRound(t.note.background.alphaF() * 100));
+            m_family->setCurrentFont(QFont(t.note.family));
+            m_size->setValue(t.note.sizePt);
+            single = t.note.singleUse;
+        }
         if(shape){const auto& pref=t.shapeToolPreference(*shape);m_color=pref.style.strokeColor;m_color.setAlpha(255);m_width->setValue(pref.style.widthPt);m_opacity->setValue(pref.style.strokeColor.alphaF()*100);m_fillColor=pref.style.fillColor;m_fillColor.setAlpha(255);m_fillOpacity->setValue(qRound(pref.style.fillColor.alphaF()*100));single=pref.singleUse;}
         m_continuous->setChecked(!single);if(!original&&m_library)m_name->setText(m_kind->currentText());updateColor();
     }
     static constexpr int MarkupOffset=100;
     static constexpr int LassoChoice=-1;
     FavoriteTool m_original;QColor m_color,m_fillColor{Qt::black};bool m_library;
+    QCheckBox* m_bold = nullptr;
+    QCheckBox* m_italic = nullptr;
     QFormLayout* m_form=nullptr;QLineEdit* m_name=nullptr;QComboBox* m_kind=nullptr;QPushButton* m_colorButton=nullptr;QDoubleSpinBox* m_width=nullptr;QDoubleSpinBox* m_opacity=nullptr;QPushButton* m_fillButton=nullptr;QSpinBox* m_fillOpacity=nullptr;QCheckBox* m_pressure=nullptr;QSpinBox* m_sensitivity=nullptr;QComboBox* m_mode=nullptr;QDoubleSpinBox* m_radius=nullptr;QFontComboBox* m_family=nullptr;QDoubleSpinBox* m_size=nullptr;QCheckBox* m_continuous=nullptr;
 };
 }
@@ -237,6 +280,23 @@ FavoritesBar::FavoritesBar(QWidget* parent):QWidget(parent),m_viewport(parent)
     });
     connect(m_add,&QToolButton::clicked,this,&FavoritesBar::openLibrary);
     m_visibilityAction=new QAction(QStringLiteral("显示收藏工具栏"),this);m_visibilityAction->setCheckable(true);connect(m_visibilityAction,&QAction::triggered,this,&FavoritesBar::setUserVisible);
+    m_collapseAction = new QAction(QStringLiteral("折叠收藏工具栏"), this);
+    m_collapseAction->setCheckable(true);
+    connect(m_collapseAction, &QAction::triggered, this, [this](bool collapsed) {
+        if (m_hostClosing || m_readingFocus) return;
+        if (m_gesture) handleGesture(m_gesture->kind, 3, m_gesture->origin);
+        m_layoutTimer.stop();
+        m_collapseOverride = collapsed;
+        const auto next = currentLayout();
+        syncVisibility();
+        Q_EMIT barPreferencesEdited(next);
+    });
+    m_expandButton = new QToolButton(parent);
+    m_expandButton->setAccessibleName(QStringLiteral("展开收藏工具栏"));
+    m_expandButton->setToolTip(m_expandButton->accessibleName());
+    m_expandButton->setStyleSheet(QStringLiteral("QToolButton{border:1px solid palette(mid);border-radius:10px;background:palette(window);}QToolButton:hover{background:palette(alternate-base);}"));
+    m_expandButton->hide();
+    connect(m_expandButton.data(), &QToolButton::clicked, m_collapseAction, &QAction::trigger);
     m_layoutTimer.setSingleShot(true);m_layoutTimer.setInterval(300);connect(&m_layoutTimer,&QTimer::timeout,this,&FavoritesBar::recordLayout);
     m_avoidanceTimer.setSingleShot(true);m_avoidanceTimer.setInterval(0);
     connect(&m_avoidanceTimer,&QTimer::timeout,this,[this]{
@@ -329,6 +389,7 @@ void FavoritesBar::setPinned(bool pinned)
 {if(!m_writable||m_hostClosing)return;if(m_gesture)handleGesture(m_gesture->kind,3,m_gesture->origin);hideDockPreview();m_layoutTimer.stop();auto preferences=currentLayout();preferences.pinned=pinned;Q_EMIT barPreferencesEdited(preferences);}
 void FavoritesBar::syncPlacementControls()
 {
+    m_collapseAction->setEnabled(requestedVisible() && !m_hostClosing && !m_readingFocus);
     const bool unlocked=!m_preferences.pinned;m_move->setVisible(unlocked);m_topResize->setVisible(unlocked&&m_floating);m_bottomResize->setVisible(unlocked&&m_floating);m_move->setEnabled(m_writable);m_topResize->setEnabled(m_writable);m_bottomResize->setEnabled(m_writable);m_add->setEnabled(m_activationEnabled||m_writable);
     if(m_horizontal){setMinimumWidth(0);setMaximumWidth(QWIDGETSIZE_MAX);}
     else{setMinimumHeight(0);setMaximumHeight(QWIDGETSIZE_MAX);}
@@ -467,14 +528,14 @@ void FavoritesBar::showMenu(const QPoint& global,const QUuid& id)
         action->setEnabled(m_writable&&!m_preferences.pinned&&(placement.second.isEmpty()||dockHostForSide(placement.second)));
         connect(action,&QAction::triggered,this,[this,side=placement.second]{requestDockPlacement(side);});
     }
-    menu.addSeparator();auto* hide=menu.addAction(QStringLiteral("隐藏收藏工具栏"));connect(hide,&QAction::triggered,this,[this]{setUserVisible(false);});menu.exec(global);
+    menu.addSeparator();menu.addAction(m_collapseAction);auto* hide=menu.addAction(QStringLiteral("隐藏收藏工具栏"));connect(hide,&QAction::triggered,this,[this]{setUserVisible(false);});menu.exec(global);
 }
 void FavoritesBar::setBarPreferences(const FavoritesBarPreferences& preferences,bool forcePlacement)
 {
     if(!validFavoritesBarPreferences(preferences)||m_hostClosing)return;
     if(m_gesture)handleGesture(m_gesture->kind,3,m_gesture->origin);
     const QScopedValueRollback<bool> applying(m_applying,true);
-    if(forcePlacement){m_layoutTimer.stop();m_visibilityOverride.reset();}
+    if(forcePlacement){m_layoutTimer.stop();m_visibilityOverride.reset();m_collapseOverride.reset();}
     // Tool activation reapplies the stored preferences. Keep a lazy migration
     // or a queued user move when the incoming persisted placement is unchanged.
     const bool samePlacement=preferences.geometry==m_preferences.geometry
@@ -504,6 +565,7 @@ void FavoritesBar::setBarPreferences(const FavoritesBarPreferences& preferences,
     const bool orientationChanged=m_horizontal!=horizontal;m_horizontal=horizontal;
     m_preferences=preferences;
     if(m_visibilityOverride&&*m_visibilityOverride==preferences.visible)m_visibilityOverride.reset();
+    if (m_collapseOverride && *m_collapseOverride == preferences.collapsed) m_collapseOverride.reset();
     m_gesture.reset();hideDockPreview();
     if(orientationChanged){m_avoidanceTimer.stop();syncPlacementControls();rebuild();}
     applyPlacement(floating,side);syncVisibility();
@@ -555,7 +617,7 @@ void FavoritesBar::requestDockPlacement(const QString& side)
 }
 void FavoritesBar::syncDockHosts()
 {
-    const bool visible=requestedVisible()&&!m_hostClosing;
+    const bool visible=paletteVisible();
     for(const auto& host : {m_leftHost,m_rightHost}) if(host)host->setFixedWidth(m_verticalPlacement.geometry.width());
     for(const auto& host : {m_topHost,m_bottomHost}) if(host)host->setFixedHeight(m_horizontalPlacement.geometry.height());
     if(m_leftHost)m_leftHost->setVisible(visible&&!m_floating&&m_side==QStringLiteral("left"));
@@ -600,6 +662,8 @@ int FavoritesBar::thickness() const
 }
 void FavoritesBar::constrainGeometry()
 {
+    updateExpandButton();
+    if (!paletteVisible()) { hide(); return; }
     if(!m_viewport||m_hostClosing||!m_floating||m_gesture)return;
     const QScopedValueRollback<bool> applying(m_applying,true);
     const bool initialized=initializeFloatingPosition();
@@ -679,7 +743,7 @@ void FavoritesBar::applyFittedFloatingGeometry(const QRect& fitted)
     m_noFloatingSpace=fitted.isEmpty();
     if(m_noFloatingSpace){hide();return;}
     setGeometry(fitted);
-    setVisible(requestedVisible()&&!m_hostClosing);raise();
+    setVisible(paletteVisible());raise();
 }
 bool FavoritesBar::initializeFloatingPosition()
 {
@@ -959,7 +1023,8 @@ void FavoritesBar::keyboardGeometry(int kind,int key,bool accelerated)
 }
 FavoritesBarPreferences FavoritesBar::currentLayout()const
 {
-    auto p=m_preferences;p.visible=requestedVisible();p.collapsed=false;p.floating=m_floating;p.side=m_side;
+    auto p=m_preferences;p.visible=requestedVisible();p.floating=m_floating;p.side=m_side;
+    p.collapsed = requestedCollapsed();
     p.orientation=m_horizontal?QStringLiteral("horizontal"):QStringLiteral("vertical");
     const auto& vertical=m_verticalPlacement;const auto& horizontal=m_horizontalPlacement;
     // A drag is a preview until release. An unrelated settings snapshot must
@@ -980,9 +1045,63 @@ void FavoritesBar::recordLayout()
     if(m_applying||!m_writable||m_hostClosing||(!isVisible()&&!m_noFloatingSpace))return;const auto p=currentLayout();if(favoritesBarJson(p)!=favoritesBarJson(m_preferences))Q_EMIT barPreferencesEdited(p);
 }
 bool FavoritesBar::requestedVisible()const{return m_visibilityOverride.value_or(m_preferences.visible);}
-void FavoritesBar::syncVisibility(){m_visibilityAction->setChecked(requestedVisible());syncDockHosts();if(m_floating&&requestedVisible()&&!m_hostClosing)constrainGeometry();else setVisible(requestedVisible()&&!m_hostClosing);if(isVisible())raise();}
+bool FavoritesBar::paletteVisible() const
+{
+    return requestedVisible() && !m_hostClosing && !m_readingFocus && !requestedCollapsed();
+}
+
+void FavoritesBar::updateExpandButton()
+{
+    if (!m_expandButton || !m_viewport) return;
+    if (!requestedCollapsed() || !requestedVisible() || m_hostClosing || m_readingFocus) {
+        m_expandButton->hide();
+        return;
+    }
+    // A collapsed dock consumes no permanent page space. Use a separate
+    // viewport button so resizing it cannot overwrite the expanded geometry.
+    const bool leading = (m_floating ? placement().anchor : m_side) == leadingSide();
+    m_expandButton->setArrowType(m_horizontal ? (leading ? Qt::DownArrow : Qt::UpArrow)
+                                               : (leading ? Qt::RightArrow : Qt::LeftArrow));
+    const QRect area = axisRect(m_viewport->rect());
+    const auto reserved = reservedOverlayRects();
+    const int x = leading ? 4 : area.width() - 48;
+    for (int delta = 0; delta <= area.height() / 2; delta += 8) {
+        for (int sign : {1, -1}) {
+            const QRect candidate = axisRect(QRect(x, (area.height() - 44) / 2 + sign * delta, 44, 44));
+            if (!m_viewport->rect().contains(candidate)) continue;
+            if (std::any_of(reserved.cbegin(), reserved.cend(), [&](const QRect& r) { return r.intersects(candidate); })) continue;
+            m_expandButton->setGeometry(candidate);
+            m_expandButton->show();
+            m_expandButton->raise();
+            return;
+        }
+    }
+    m_expandButton->hide();
+}
+
+void FavoritesBar::setReadingFocus(bool focused)
+{
+    if (m_readingFocus == focused) return;
+    if (m_gesture) handleGesture(m_gesture->kind, 3, m_gesture->origin);
+    hideDockPreview();
+    m_readingFocus = focused;
+    syncVisibility();
+}
+
+void FavoritesBar::syncVisibility()
+{
+    m_visibilityAction->setChecked(requestedVisible());
+    m_visibilityAction->setEnabled(!m_readingFocus);
+    m_collapseAction->setEnabled(requestedVisible() && !m_hostClosing && !m_readingFocus);
+    m_collapseAction->setChecked(requestedCollapsed());
+    syncDockHosts();
+    if (m_floating && paletteVisible()) constrainGeometry();
+    else setVisible(paletteVisible());
+    updateExpandButton();
+    if (isVisible()) raise();
+}
 void FavoritesBar::setUserVisible(bool visible){if(m_hostClosing)return;m_visibilityOverride=visible;auto candidate=currentLayout();m_layoutTimer.stop();syncVisibility();Q_EMIT barPreferencesEdited(candidate);}
-void FavoritesBar::prepareForHostClose(){m_hostClosing=true;m_gesture.reset();hideDockPreview();m_layoutTimer.stop();m_avoidanceTimer.stop();syncDockHosts();hide();}
+void FavoritesBar::prepareForHostClose(){m_hostClosing=true;m_gesture.reset();hideDockPreview();m_layoutTimer.stop();m_avoidanceTimer.stop();syncDockHosts();updateExpandButton();hide();}
 bool FavoritesBar::eventFilter(QObject* watched,QEvent* e)
 {
     const auto type=e->type();

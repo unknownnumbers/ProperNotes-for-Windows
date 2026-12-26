@@ -103,15 +103,15 @@ void MainWindow::buildUi() {
     auto* files=addToolBar(QStringLiteral("文件")); files->setMovable(false);
     files->addWidget(new QLabel(QStringLiteral("  ProperNotes  ")));
     m_newPaperAction = new QAction(QStringLiteral("新建空白 PDF…"), this);
-    m_newPaperAction->setShortcut(QKeySequence::New);
+
     m_insertPaperAction = new QAction(QStringLiteral("在当前页后批量插入…"), this);
     m_paperStyleAction = new QAction(QStringLiteral("设置当前页纸张样式…"), this);
     connect(m_newPaperAction, &QAction::triggered, this, &MainWindow::createPaperPdf);
     connect(m_insertPaperAction, &QAction::triggered, this, [this] { changePaperPages(true, m_currentPage); });
     connect(m_paperStyleAction, &QAction::triggered, this, [this] { changePaperPages(false, m_currentPage); });
-    m_openAction=files->addAction(QStringLiteral("打开 PDF")); m_openAction->setShortcut(QKeySequence::Open);
-    m_saveAction=files->addAction(QStringLiteral("保存")); m_saveAction->setShortcut(QKeySequence::Save);
-    m_saveAsAction=files->addAction(QStringLiteral("另存为")); m_saveAsAction->setShortcut(QKeySequence::SaveAs);
+    m_openAction=files->addAction(QStringLiteral("打开 PDF"));
+    m_saveAction=files->addAction(QStringLiteral("保存"));
+    m_saveAsAction=files->addAction(QStringLiteral("另存为"));
     m_fileLabel=new QLabel; m_fileLabel->setTextFormat(Qt::PlainText); files->addWidget(m_fileLabel);
     m_overviewAction=files->addAction(QStringLiteral("展开页面"));
     m_settingsAction=files->addAction(QStringLiteral("设置")); m_backupsAction=files->addAction(QStringLiteral("本地备份"));
@@ -146,17 +146,30 @@ void MainWindow::buildUi() {
     m_rectangleSelectAction = addSelectionShape(QStringLiteral("矩形框选"), false);
     m_lassoSelectAction = addSelectionShape(QStringLiteral("套索圈选"), true);
     m_pasteObjectsAction = tools->addAction(QStringLiteral("粘贴批注"));
-    m_pasteObjectsAction->setShortcut(QKeySequence::Paste);
-    m_pasteObjectsAction->setToolTip(QStringLiteral("将本 PDF 中剪切或复制的笔迹、文字框和形状粘贴到当前页（Ctrl+V）"));
+
+    m_pasteObjectsAction->setToolTip(QStringLiteral("将本 PDF 中剪切或复制的笔迹、文字框、便笺和形状粘贴到当前页"));
     connect(m_pasteObjectsAction, &QAction::triggered, this, &MainWindow::pasteObjects);
     m_cutObjectsAction = new QAction(QStringLiteral("剪切批注"), this);
     m_copyObjectsAction = new QAction(QStringLiteral("复制批注"), this);
-    m_cutObjectsAction->setShortcut(QKeySequence::Cut);
-    m_copyObjectsAction->setShortcut(QKeySequence::Copy);
+
+    m_deleteSelectionAction = new QAction(QStringLiteral("删除所选批注"), this);
+    m_deselectAction = new QAction(QStringLiteral("取消手势或选择"), this);
+    connect(m_deleteSelectionAction, &QAction::triggered, this, [this] {
+        if (canUseObjectClipboard() && m_view->canDeleteSelection()) m_view->deleteSelection();
+    });
+    connect(m_deselectAction, &QAction::triggered, this, [this] {
+        if (m_view->hasActiveGesture()) m_view->cancelGesture();
+        else {
+            m_view->clearSelection();
+            m_view->clearTextSelection();
+        }
+    });
     addActions({m_cutObjectsAction, m_copyObjectsAction});
     connect(m_cutObjectsAction, &QAction::triggered, this, [this] { copySelectedObjects(true); });
     connect(m_copyObjectsAction, &QAction::triggered, this, [this] { copySelectedObjects(false); });
     m_textAction=addTool(QStringLiteral("文字框"),InkCanvas::Tool::TextBox);
+    m_noteAction=addTool(QStringLiteral("便笺"),InkCanvas::Tool::Note);
+    m_noteAction->setToolTip(QStringLiteral("在页面上拖出便笺。按 Ctrl+Enter 完成，按 Esc 取消。"));
     m_shapeToolButton = new QToolButton;
     m_shapeToolButton->setText(QStringLiteral("形状"));
     m_shapeToolButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
@@ -179,8 +192,8 @@ void MainWindow::buildUi() {
     m_followAction->setToolTip(QStringLiteral("关闭时，鼠标左键和单指可平移、手动选字、框选及移动已有批注。开启后也可用当前工具写、画、擦或自动审阅。笔使用当前工具，两指负责浏览。"));
     m_lockAction=tools->addAction(QStringLiteral("持续使用"));m_lockAction->setCheckable(true);
     m_lockAction->setToolTip(QStringLiteral("选中为持续使用；取消后，成功完成一次操作回到上一个持续工具。"));
-    m_undoAction=tools->addAction(QStringLiteral("撤销"));m_undoAction->setShortcut(QKeySequence::Undo);
-    m_redoAction=tools->addAction(QStringLiteral("重做"));m_redoAction->setShortcuts({QKeySequence(Qt::CTRL|Qt::Key_Y),QKeySequence(Qt::CTRL|Qt::SHIFT|Qt::Key_Z)});
+    m_undoAction=tools->addAction(QStringLiteral("撤销"));
+    m_redoAction=tools->addAction(QStringLiteral("重做"));
     connect(m_undoAction,&QAction::triggered,this,[this]{editHistory(false);});
     connect(m_redoAction,&QAction::triggered,this,[this]{editHistory(true);});
     connect(m_followAction,&QAction::triggered,this,[this](bool on){auto p=m_preferences;p.tools.inputFollowsTool=on;persistPreferences(p);});
@@ -195,6 +208,7 @@ void MainWindow::buildUi() {
         if(m_tool==InkCanvas::Tool::Highlighter)p.tools.highlighterSingleUse=!locked;
         if(m_tool==InkCanvas::Tool::ObjectEraser)p.tools.eraserSingleUse=!locked;
         if(m_tool==InkCanvas::Tool::TextBox)p.tools.textSingleUse=!locked;
+        if(m_tool==InkCanvas::Tool::Note)p.tools.note.singleUse=!locked;
         if (const auto shape = InkCanvas::shapeKind(m_tool)) p.tools.shapeToolPreference(*shape).singleUse = !locked;
         beginPendingDefaultChange();persistPreferences(p);});
     addToolBarBreak();auto* style=addToolBar(QStringLiteral("笔与对象属性"));style->setMovable(false);
@@ -297,8 +311,8 @@ void MainWindow::buildUi() {
     connect(m_colorAction, &QAction::triggered, this, [chooseColor] { chooseColor(false); });
     connect(m_shapeFillColorAction, &QAction::triggered, this, [chooseColor] { chooseColor(true); });
     addToolBarBreak();auto* read=addToolBar(QStringLiteral("阅读"));read->setMovable(false);
-    m_backAction=read->addAction(QStringLiteral("视角返回"));m_backAction->setShortcut(QKeySequence(Qt::ALT|Qt::Key_Left));
-    m_forwardAction=read->addAction(QStringLiteral("视角前进"));m_forwardAction->setShortcut(QKeySequence(Qt::ALT|Qt::Key_Right));
+    m_backAction=read->addAction(QStringLiteral("视角返回"));
+    m_forwardAction=read->addAction(QStringLiteral("视角前进"));
     connect(m_backAction,&QAction::triggered,this,[this]{navigateHistory(-1);});connect(m_forwardAction,&QAction::triggered,this,[this]{navigateHistory(1);});
     m_previousAction=read->addAction(QStringLiteral("上一页"));m_pageNumber=new QSpinBox;m_pageNumber->setRange(1,1);m_pageNumber->setKeyboardTracking(false);read->addWidget(m_pageNumber);m_nextAction=read->addAction(QStringLiteral("下一页"));
     m_layout=new QComboBox;m_layout->addItem(QStringLiteral("单页连续"),"single-continuous");m_layout->addItem(QStringLiteral("双页连续"),"facing-continuous");m_layout->addItem(QStringLiteral("单页"),"single");m_layout->addItem(QStringLiteral("双页"),"facing");read->addWidget(m_layout);
@@ -373,6 +387,7 @@ void MainWindow::buildUi() {
         }
     });
     connect(m_annotationList, &AnnotationListPane::annotationActivated, this, [this](int page, const QUuid& id) {
+        if (!m_preferences.canvas.showAnnotations) return;
         if (m_fileBusy || m_closingAll || m_thumbnailBrowser || m_settingsDialog || page < 0 || page >= m_pageCount) return;
         chooseTool(InkCanvas::Tool::Select);
         m_view->locateAnnotation(page, id);
@@ -385,6 +400,10 @@ void MainWindow::buildUi() {
     connect(m_view,&DocumentView::textEditingChanged,this,[this](bool){updateUi();});connect(m_view,&DocumentView::selectionChanged,this,[this]{updateUi();});
     connect(m_view, &DocumentView::objectCutRequested, this, [this] { copySelectedObjects(true); });
     connect(m_view, &DocumentView::objectCopyRequested, this, [this] { copySelectedObjects(false); });
+    connect(m_view, &DocumentView::middleLassoCompleted, this, [this] {
+        if (!m_fileBusy && !m_readOnly && m_preferences.canvas.showAnnotations)
+            chooseTool(InkCanvas::Tool::Select);
+    });
     connect(m_view,&DocumentView::activity,this,[this](const QString& s){statusBar()->showMessage(s,8000);});
     applyPreferences(m_preferences);
 }

@@ -48,6 +48,16 @@ struct InkStroke {
 // Rect uses canonical PDF coordinates (Y increases upwards). Text starts at
 // (rect.left(), rect.bottom()) and is laid out downwards inside that rectangle.
 // Text is plain Unicode, with no rich text, external resources or embedded font.
+struct PageNoteStyle {
+    QColor foreground = QColor("#24262b");
+    QColor background = QColor("#fff2a8");
+    QString family = QStringLiteral("Segoe UI");
+    qreal sizePt = 12;
+    bool bold = false;
+    bool italic = false;
+    bool singleUse = false;
+};
+
 struct TextBox {
     QUuid id = QUuid::createUuid();
     QRectF rect;
@@ -57,6 +67,15 @@ struct TextBox {
     QColor color = QColor(25, 55, 95);
     qreal rotationDegrees = 0;
     bool locked = false;
+    QColor noteFill;
+    bool bold = false;
+    bool italic = false;
+
+    bool isNote() const { return noteFill.isValid(); }
+    qreal padding() const
+    {
+        return isNote() ? std::min({fontSizePt / 4.0, rect.width() / 8.0, rect.height() / 8.0}) : 0;
+    }
 };
 
 enum class TextMarkupKind { Highlight, Underline, StrikeOut, Squiggly };
@@ -129,7 +148,8 @@ inline bool operator==(const TextBox& a, const TextBox& b)
 {
     return a.id == b.id && a.rect == b.rect && a.text == b.text
         && a.fontFamily == b.fontFamily && a.fontSizePt == b.fontSizePt && a.color == b.color
-        && a.rotationDegrees == b.rotationDegrees && a.locked == b.locked;
+        && a.rotationDegrees == b.rotationDegrees && a.locked == b.locked
+        && a.noteFill == b.noteFill && a.bold == b.bold && a.italic == b.italic;
 }
 inline bool operator==(const PageAnnotations& a, const PageAnnotations& b)
 { return a.strokes == b.strokes && a.textBoxes == b.textBoxes && a.textMarkups == b.textMarkups && a.shapes == b.shapes; }
@@ -443,12 +463,17 @@ inline void paintTextBox(QPainter& painter, const TextBox& box)
         return;
     painter.save();
     painter.setWorldTransform(textBoxRotation(box), true);
-    painter.setClipRect(box.rect, Qt::IntersectClip);
-    painter.translate(box.rect.left(), box.rect.bottom());
+    if (box.isNote()) painter.fillRect(box.rect, box.noteFill);
+    const qreal margin = box.padding();
+    const QRectF content = box.rect.adjusted(margin, margin, -margin, -margin);
+    painter.setClipRect(content, Qt::IntersectClip);
+    painter.translate(content.left(), content.bottom());
     const qreal unit = box.fontSizePt / 1000.0;
     painter.scale(unit, -unit);
     QFont font(box.fontFamily);
     font.setPixelSize(1000);
+    if (box.bold) font.setBold(true);
+    if (box.italic) font.setItalic(true);
     font.setHintingPreference(QFont::PreferNoHinting);
     painter.setFont(font);
     painter.setPen(box.color);
@@ -457,8 +482,8 @@ inline void paintTextBox(QPainter& painter, const TextBox& box)
     option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     const QFontMetricsF metrics(font, painter.device());
     option.setTabStopDistance(metrics.horizontalAdvance(QChar(' ')) * 8);
-    const qreal width = box.rect.width() / unit;
-    const qreal height = box.rect.height() / unit;
+    const qreal width = content.width() / unit;
+    const qreal height = content.height() / unit;
     const qreal emptyHeight = metrics.height();
     qreal y = 0;
     const QString normalized = QString(box.text).replace(QStringLiteral("\r\n"), QStringLiteral("\n"))

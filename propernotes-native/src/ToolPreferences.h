@@ -84,6 +84,9 @@ struct ToolPreferences {
     bool textSingleUse = false;
     QString textFamily = QStringLiteral("Segoe UI");
     qreal textSizePt = 12;
+    bool textBold = false;
+    bool textItalic = false;
+    PageNoteStyle note;
     QString layout = QStringLiteral("single-continuous");
     int thumbnailSize = 180;
     std::array<ShapeToolPreference, ShapeToolKinds.size()> shapeTools{};
@@ -98,15 +101,50 @@ inline bool validHighlighterStyle(const QColor& color, qreal widthPt, int opacit
         && opacity >= MinHighlighterOpacity && opacity <= MaxHighlighterOpacity;
 }
 
-inline bool validToolPreferences(const ToolPreferences& v) {
-    for (qsizetype i=0;i<v.textFamily.size();++i) {
-        const QChar c=v.textFamily.at(i);
-        if(c.isNull() || c.category()==QChar::Other_Control) return false;
-        if(c.isHighSurrogate()) {
-            if(i+1>=v.textFamily.size() || !v.textFamily.at(i+1).isLowSurrogate()) return false;
+inline bool validToolFont(const QString& family, qreal sizePt)
+{
+    if (family.trimmed().isEmpty() || family.size() > 160 || !std::isfinite(sizePt)
+        || sizePt < 4 || sizePt > 144) return false;
+    for (qsizetype i = 0; i < family.size(); ++i) {
+        const QChar c = family.at(i);
+        if (c.isNull() || c.category() == QChar::Other_Control) return false;
+        if (c.isHighSurrogate()) {
+            if (i + 1 >= family.size() || !family.at(i+1).isLowSurrogate()) return false;
             ++i;
-        } else if(c.isLowSurrogate()) return false;
+        } else if (c.isLowSurrogate()) return false;
     }
+    return true;
+}
+
+inline bool validNoteStyle(const PageNoteStyle& n)
+{
+    return n.foreground.isValid() && n.foreground.alpha() > 0
+        && n.background.isValid() && n.background.alpha() > 0
+        && validToolFont(n.family, n.sizePt);
+}
+
+inline QJsonObject noteStyleJson(const PageNoteStyle& n)
+{
+    return {{"foreground",n.foreground.name(QColor::HexArgb)},{"background",n.background.name(QColor::HexArgb)},
+            {"family",n.family},{"sizePt",n.sizePt},{"bold",n.bold},{"italic",n.italic},{"singleUse",n.singleUse}};
+}
+
+inline bool readNoteStyle(const QJsonObject& o, PageNoteStyle& result)
+{
+    PageNoteStyle n;
+    n.foreground = QColor(o.value("foreground").toString());
+    n.background = QColor(o.value("background").toString());
+    n.family = o.value("family").toString();
+    n.sizePt = o.value("sizePt").toDouble();
+    n.bold = o.value("bold").toBool();
+    n.italic = o.value("italic").toBool();
+    n.singleUse = o.value("singleUse").toBool();
+    if (!validNoteStyle(n) || o != noteStyleJson(n)) return false;
+    result = n;
+    return true;
+}
+
+inline bool validToolPreferences(const ToolPreferences& v) {
     for (const auto kind : ShapeToolKinds)
         if (!validShapeToolPreference(kind, v.shapeToolPreference(kind))) return false;
     return v.pressureSensitivity >= 0 && v.pressureSensitivity <= 100 &&
@@ -114,9 +152,7 @@ inline bool validToolPreferences(const ToolPreferences& v) {
         validHighlighterStyle(v.highlighterColor, v.highlighterWidthPt, v.highlighterOpacity) &&
         (v.eraserMode == QStringLiteral("whole") || v.eraserMode == QStringLiteral("partial")) &&
         std::isfinite(v.eraserRadiusPt) && v.eraserRadiusPt >= 1 && v.eraserRadiusPt <= 100 &&
-        !v.textFamily.trimmed().isEmpty() && v.textFamily.size() <= 160 &&
-        !v.textFamily.contains(QChar('\n')) && !v.textFamily.contains(QChar('\r')) &&
-        std::isfinite(v.textSizePt) && v.textSizePt >= 4 && v.textSizePt <= 144 &&
+        validToolFont(v.textFamily, v.textSizePt) && validNoteStyle(v.note) &&
         QStringList{QStringLiteral("single"),QStringLiteral("facing"),QStringLiteral("single-continuous"),QStringLiteral("facing-continuous")}.contains(v.layout) &&
         v.thumbnailSize >= 80 && v.thumbnailSize <= 280;
 }
@@ -130,6 +166,7 @@ inline QJsonObject toolPreferencesJson(const ToolPreferences& v) {
         {"highlighterColor",v.highlighterColor.name(QColor::HexRgb)},{"highlighterWidthPt",v.highlighterWidthPt},
         {"highlighterOpacity",v.highlighterOpacity},{"highlighterSingleUse",v.highlighterSingleUse},
         {"eraserSingleUse",v.eraserSingleUse},{"textSingleUse",v.textSingleUse},
+        {"textBold",v.textBold},{"textItalic",v.textItalic},{"note",noteStyleJson(v.note)},
         {"textFamily",v.textFamily},{"textSizePt",v.textSizePt},{"layout",v.layout},
         {"thumbnailSize",v.thumbnailSize},{"shapes",shapes}};
 }
@@ -142,6 +179,8 @@ inline bool readToolPreferences(const QJsonObject& o, ToolPreferences& result, i
         for (const char* key : {"highlighterColor", "highlighterWidthPt", "highlighterOpacity", "highlighterSingleUse"})
             expected.removeAll(QLatin1String(key));
     }
+    if (settingsVersion < 24)
+        for (const char* key : {"textBold","textItalic","note"}) expected.removeAll(QLatin1String(key));
     if (!hasShapes) expected.removeAll(QStringLiteral("shapes"));
     if (QSet<QString>(keys.begin(),keys.end()) != QSet<QString>(expected.begin(),expected.end())) return false;
     for (const auto& key : {"inputFollowsTool","pressureEnabled","penSingleUse","eraserSingleUse","textSingleUse"})
@@ -158,6 +197,12 @@ inline bool readToolPreferences(const QJsonObject& o, ToolPreferences& result, i
     v.penSingleUse=o.value("penSingleUse").toBool(); v.eraserSingleUse=o.value("eraserSingleUse").toBool();
     v.textSingleUse=o.value("textSingleUse").toBool(); v.textFamily=o.value("textFamily").toString();
     v.textSizePt=o.value("textSizePt").toDouble(); v.layout=o.value("layout").toString(); v.thumbnailSize=int(thumb);
+    if (settingsVersion >= 24) {
+        if (!o.value("textBold").isBool() || !o.value("textItalic").isBool()
+            || !readNoteStyle(o.value("note").toObject(), v.note)) return false;
+        v.textBold = o.value("textBold").toBool();
+        v.textItalic = o.value("textItalic").toBool();
+    }
     if (hasHighlighterStyle) {
         const auto color = o.value("highlighterColor");
         const auto width = o.value("highlighterWidthPt");

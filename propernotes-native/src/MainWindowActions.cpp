@@ -67,7 +67,8 @@ bool modelFits(const QMap<int, PageAnnotations>& pages, QString& error)
         }
         for (const auto& text : page.textBoxes) {
             if (text.id.isNull() || ids.contains(text.id) || text.text.size() > 100000 || text.text.contains(QChar::Null) ||
-                !validTextBoxGeometry(text) || !text.color.isValid() || text.fontFamily.trimmed().isEmpty() ||
+                !validTextBoxGeometry(text) || !text.color.isValid() || (text.isNote() && !text.noteFill.alpha()) ||
+                text.fontFamily.trimmed().isEmpty() ||
                 text.fontFamily.size() > 256 || text.fontFamily.contains(QChar::Null)) {
                 error = QStringLiteral("文字框数据超出当前支持范围，本次编辑未应用。"); return false;
             }
@@ -126,6 +127,8 @@ QString annotationHistoryDescription(int page, const QString& reason,
         {QStringLiteral("delete"), QStringLiteral("删除批注")},
         {QStringLiteral("text-resize"), QStringLiteral("调整文字框大小")},
         {QStringLiteral("text-edit"), QStringLiteral("编辑文字框")},
+        {QStringLiteral("note-create"), QStringLiteral("添加便笺")},
+        {QStringLiteral("note-edit"), QStringLiteral("编辑便笺")},
         {QStringLiteral("text-create"), QStringLiteral("添加文字框")}
     };
     QString label;
@@ -142,6 +145,8 @@ QString annotationHistoryDescription(int page, const QString& reason,
         case ShapeKind::Rectangle: label = QStringLiteral("绘制矩形"); break;
         case ShapeKind::Ellipse: label = QStringLiteral("绘制椭圆"); break;
         }
+    } else if (reason == QStringLiteral("note-edit") && after.textBoxes.size() < before.textBoxes.size()) {
+        label = QStringLiteral("删除空便笺");
     } else if (reason == QStringLiteral("text-edit") && after.textBoxes.size() < before.textBoxes.size()) {
         label = QStringLiteral("删除空文字框");
     } else {
@@ -315,6 +320,10 @@ void MainWindow::editHistory(bool redo, int steps)
     int pageCount = m_pageCount;
     for (int n = 0; n < steps; ++n) {
         const auto& record = source.at(source.size() - 1 - n);
+        if (!m_preferences.canvas.showAnnotations && !record.structure) {
+            statusBar()->showMessage(QStringLiteral("请先显示批注, 再撤销或重做批注操作."), 4000);
+            return;
+        }
         if (record.structure) {
             lastStructure = &*record.structure;
             if (lastStructure->index >= 0) {
@@ -413,9 +422,33 @@ void MainWindow::locateHistoryAnnotation(const EditRecord& record, bool redo)
     m_restoringView = false;
 }
 
+void MainWindow::selectAllPageObjects()
+{
+    const int page = m_currentPage;
+    if (page < 0 || page >= m_pageCount || m_fileBusy || m_closingAll || m_readOnly || m_settingsDialog ||
+        m_thumbnailBrowser || !m_preferences.canvas.showAnnotations || m_view->hasActiveGesture()) return;
+    const auto objects = m_pageAnnotations.value(page);
+    QSet<QUuid> ids;
+    const auto collect = [&ids](const auto& items) {
+        for (const auto& item : items) ids.insert(item.id);
+    };
+    collect(objects.strokes);
+    collect(objects.shapes);
+    collect(objects.textBoxes);
+    if (m_preferences.editTextMarkups) collect(objects.textMarkups);
+    if (ids.isEmpty()) {
+        statusBar()->showMessage(QStringLiteral("本页没有可选的批注."), 3500);
+        return;
+    }
+    chooseTool(InkCanvas::Tool::Select);
+    m_view->setFocus(Qt::ShortcutFocusReason);
+    m_view->selectPageObjects(page, ids, m_preferences.editTextMarkups);
+    statusBar()->showMessage(QStringLiteral("已选择第 %1 页的 %2 条批注. 锁定项将保留.").arg(page + 1).arg(ids.size()), 3500);
+}
+
 bool MainWindow::canUseObjectClipboard() const
 {
-    return m_tool == InkCanvas::Tool::Select && m_pageCount > 0 && !m_readOnly && !m_fileBusy &&
+    return m_preferences.canvas.showAnnotations && m_tool == InkCanvas::Tool::Select && m_pageCount > 0 && !m_readOnly && !m_fileBusy &&
         !m_closingAll && !m_thumbnailBrowser && !m_settingsDialog && !m_view->isTextEditing();
 }
 
@@ -433,6 +466,7 @@ void MainWindow::updateObjectClipboardUi()
     const bool selected = usable && m_view->hasSelectedObjects();
     m_cutObjectsAction->setEnabled(selected && m_view->hasCuttableObjects());
     m_copyObjectsAction->setEnabled(selected);
+    m_deleteSelectionAction->setEnabled(usable && m_view->canDeleteSelection());
     m_pasteObjectsAction->setVisible(m_tool == InkCanvas::Tool::Select);
     m_pasteObjectsAction->setEnabled(usable && objectClipboardAvailable());
 }
@@ -612,6 +646,7 @@ bool MainWindow::isSingleUse(InkCanvas::Tool tool) const
     if (tool == InkCanvas::Tool::Highlighter) return preferences.highlighterSingleUse;
     if (tool == InkCanvas::Tool::ObjectEraser) return preferences.eraserSingleUse;
     if (tool == InkCanvas::Tool::TextBox) return preferences.textSingleUse;
+    if (tool == InkCanvas::Tool::Note) return preferences.note.singleUse;
     if (const auto shape = InkCanvas::shapeKind(tool)) return preferences.shapeToolPreference(*shape).singleUse;
     return false;
 }
@@ -657,6 +692,7 @@ void MainWindow::rememberPersistentTool()
 
 void MainWindow::chooseTool(InkCanvas::Tool tool, bool userChoice)
 {
+    if (!m_preferences.canvas.showAnnotations && tool != InkCanvas::Tool::Pan && tool != InkCanvas::Tool::TextSelect) return;
     ++m_toolSerial;
     m_view->finishGesture();
     if (m_review && (m_tool != tool || (userChoice && activeReviewTool()))) m_review->reviewFeedback.clear();
@@ -712,6 +748,7 @@ void MainWindow::updateToolUi()
     m_lassoSelectAction->setChecked(lasso);
     if (m_favoritesBar) m_favoritesBar->setLassoSelection(m_preferences.lassoSelection);
     m_textAction->setChecked(m_tool == InkCanvas::Tool::TextBox);
+    m_noteAction->setChecked(m_tool == InkCanvas::Tool::Note);
     m_panAction->setChecked(m_tool == InkCanvas::Tool::Pan);
     const auto shape = InkCanvas::shapeKind(m_tool);
     m_shapeToolButton->setText(shape ? favoriteToolName(m_tool) : QStringLiteral("形状"));
@@ -725,7 +762,8 @@ void MainWindow::updateToolUi()
     updateObjectClipboardUi();
     const bool lockableReview = review && m_pageCount > 0 && !m_readOnly && !m_closingAll && !m_thumbnailBrowser && !m_settingsDialog;
     const bool lockableDrawingTool = m_preferencesWritable && (m_tool == InkCanvas::Tool::Pen ||
-        m_tool == InkCanvas::Tool::Highlighter || m_tool == InkCanvas::Tool::ObjectEraser || m_tool == InkCanvas::Tool::TextBox || shape);
+        m_tool == InkCanvas::Tool::Highlighter || m_tool == InkCanvas::Tool::ObjectEraser ||
+        m_tool == InkCanvas::Tool::TextBox || m_tool == InkCanvas::Tool::Note || shape);
     m_lockAction->setEnabled(!m_preferencesBusy && !m_backupBusy && !m_fileBusy && (lockableReview || lockableDrawingTool));
     m_updatingUi = wasUpdating;
     if(m_favoritesBar){
@@ -805,7 +843,12 @@ void MainWindow::navigateHistory(int direction)
     ++m_viewHistoryRevision;
     m_viewHistoryIndex = next;
     m_restoringView = true;
-    m_view->restoreViewState(m_viewHistory[next]);
+    auto state = m_viewHistory[next];
+    if (m_preferences.canvas.zoomLocked) {
+        state.zoom = m_view->zoom();
+        state.zoomMode = m_view->zoomMode();
+    }
+    m_view->restoreViewState(state);
     m_restoringView = false;
     m_lastViewReason.clear(); updateUi();scheduleWorkspaceSave();
     m_readingControls->revealHistory();
@@ -837,7 +880,8 @@ void MainWindow::requestPageRender(int page, qreal scale, quint64 id, int route)
     const auto epoch = m_renderEpoch; const quint64 generation = epoch->load();
     const auto session = m_session; const QPointer<MainWindow> window(this);
     QMetaObject::invokeMethod(m_workerContext, [session, window, ticket, epoch, generation, page, scale, id, route, key,
-                                              cachedRaster = std::move(cachedRaster), previewSize] {
+                                              cachedRaster = std::move(cachedRaster), previewSize,
+                                              showAnnotations = m_preferences.canvas.showAnnotations] {
         if (ticket->load() || epoch->load() != generation) return;
         RenderedPage result;
         try {
@@ -850,7 +894,7 @@ void MainWindow::requestPageRender(int page, qreal scale, quint64 id, int route)
                 }
             }
             if (!result) {
-                if (session->document) result = session->document->renderPage(page, scale);
+                if (session->document) result = session->document->renderPage(page, scale, showAnnotations);
                 else result.error = QStringLiteral("文档不可用。");
             }
         } catch (...) { result.error = workerError(); }
@@ -872,7 +916,8 @@ void MainWindow::requestPageRender(int page, qreal scale, quint64 id, int route)
                 if (result) {
                     QImage image = result.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
                     QPainter painter(&image); painter.setWorldTransform(result.pdfToImage);
-                    const auto annotations = window->m_pageAnnotations.value(page);
+                    const auto annotations = window->m_preferences.canvas.showAnnotations
+                        ? window->m_pageAnnotations.value(page) : PageAnnotations{};
                     for (const auto& markup : annotations.textMarkups) paintTextMarkup(painter, markup);
                     for (const auto& stroke : annotations.strokes) paintInkStroke(painter, stroke);
                     for (const auto& shape : annotations.shapes) paintShape(painter, shape);
@@ -969,7 +1014,8 @@ void MainWindow::openPageOverview()
     m_backupTimer->stop(); m_sidebarPreviewTimer->stop();
     cancelSidebarPreviewRequest();
     ThumbnailBrowser browser(this); m_thumbnailBrowser = &browser;
-    browser.setDocument(m_geometry, m_pageAnnotations, m_currentPage, canAppend);
+    browser.setDocument(m_geometry, m_preferences.canvas.showAnnotations ? m_pageAnnotations : QMap<int, PageAnnotations>{},
+                        m_currentPage, canAppend);
     browser.setThumbnailWidth(m_preferences.tools.thumbnailSize);
     int target = -1;
     bool append = false;

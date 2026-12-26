@@ -137,20 +137,6 @@ void MainWindow::buildTextReviewUi(QToolBar* toolbar, QWidget* central)
     layout->insertWidget(layout->indexOf(m_navigationHost), review.selectionBar);
     review.selectionBar->hide();
 
-    review.copyShortcut = new QAction(m_view);
-    review.copyShortcut->setShortcut(QKeySequence::Copy);
-    review.copyShortcut->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    connect(review.copyShortcut, &QAction::triggered, this, &MainWindow::copyBodySelection);
-    m_view->addAction(review.copyShortcut);
-    review.clearShortcut = new QAction(m_view);
-    review.clearShortcut->setShortcut(QKeySequence(Qt::Key_Escape));
-    review.clearShortcut->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    connect(review.clearShortcut, &QAction::triggered, this, [this] {
-        m_view->cancelGesture();
-        m_view->clearTextSelection();
-    });
-    m_view->addAction(review.clearShortcut);
-
     review.searchPanel = new QWidget(central);
     auto* panelLayout = new QVBoxLayout(review.searchPanel);
     panelLayout->setContentsMargins(8, 4, 8, 4);
@@ -183,7 +169,6 @@ void MainWindow::buildTextReviewUi(QToolBar* toolbar, QWidget* central)
     review.searchPanel->hide();
 
     review.find = toolbar->addAction(QStringLiteral("搜索"));
-    review.find->setShortcut(QKeySequence::Find);
     connect(review.find, &QAction::triggered, this, [this] {
         m_view->finishGesture();
         m_review->searchPanel->show();
@@ -237,14 +222,12 @@ void MainWindow::updateTextReviewUi()
     const bool readable = m_pageCount > 0 && !m_fileBusy && !m_closingAll && !m_thumbnailBrowser;
     const auto selection = m_view->textSelection();
     const bool hasSelection = readable && !selection.text.isEmpty();
-    const bool editable = readable && !m_readOnly;
+    const bool editable = readable && !m_readOnly && m_preferences.canvas.showAnnotations;
     const auto* tool = activeReviewTool();
     review.select->setEnabled(readable);
     review.select->setChecked(m_tool == InkCanvas::Tool::TextSelect && !tool);
     review.find->setEnabled(readable);
-    review.copy->setEnabled(hasSelection);
-    review.copyShortcut->setEnabled(hasSelection && !m_view->isTextEditing());
-    review.clearShortcut->setEnabled(readable && m_tool == InkCanvas::Tool::TextSelect && !m_view->isTextEditing());
+    review.copy->setEnabled(hasSelection && m_tool == InkCanvas::Tool::TextSelect && !m_view->isTextEditing());
     review.menuButton->setEnabled(readable);
     for (auto* action : review.kinds) action->setEnabled(editable);
     for (auto kind : reviewKinds) {
@@ -262,6 +245,7 @@ void MainWindow::updateTextReviewUi()
     QString hint;
     if (!readable) hint = QStringLiteral("正在处理文档…");
     else if (!review.reviewFeedback.isEmpty()) hint = review.reviewFeedback;
+    else if (!m_preferences.canvas.showAnnotations) hint = QStringLiteral("批注已隐藏, 可选字和复制.");
     else if (!editable) hint = QStringLiteral("此 PDF 只读，可选字和复制。");
     else if (!hasSelection && tool)
         hint = QStringLiteral("%1工具 · %2 · %3，松开即可标记。")
@@ -270,9 +254,12 @@ void MainWindow::updateTextReviewUi()
     else if (!selection.reviewSupported) hint = selection.reviewIssue.isEmpty()
         ? QStringLiteral("此选区可复制，几何不适合标记。") : selection.reviewIssue;
     else if (selection.skippedReviewGlyphs > 0)
-        hint = QStringLiteral("可标记部分正文，将跳过 %1 个字形。按 Ctrl+C 可复制整个选区。")
-                   .arg(selection.skippedReviewGlyphs);
-    else hint = QStringLiteral("已选中正文。点标记，或按 Ctrl+C 复制。");
+        hint = QStringLiteral("可标记部分正文，将跳过 %1 个字形。").arg(selection.skippedReviewGlyphs);
+    else hint = QStringLiteral("已选中正文，可添加标记。");
+    if (hasSelection && review.copy->isEnabled()) {
+        const auto key = review.copy->shortcut().toString(QKeySequence::NativeText);
+        hint += key.isEmpty() ? QStringLiteral("可复制整个选区。") : QStringLiteral("按 %1 复制整个选区。").arg(key);
+    }
     review.selectionStatus->setText(hint);
     review.selectionStatus->setToolTip(hint.toHtmlEscaped());
     review.runSearch->setEnabled(readable && !review.query->text().trimmed().isEmpty());
@@ -461,6 +448,7 @@ QColor MainWindow::reviewColor(TextMarkupKind kind) const
 
 void MainWindow::applyTextReview(TextMarkupKind kind)
 {
+    if (!m_preferences.canvas.showAnnotations) return;
     if (m_fileBusy || m_readOnly || m_pageCount < 1 || m_closingAll || m_thumbnailBrowser) return;
     const auto* tool = activeReviewTool();
     const bool completeActiveTool = tool && tool->markupKind == kind;
@@ -501,9 +489,12 @@ void MainWindow::applyTextReview(TextMarkupKind kind)
     m_view->updatePageAnnotations(page, m_pageAnnotations.value(page));
     m_view->clearTextSelection();
     m_review->reviewFeedback = selection.skippedReviewGlyphs > 0
-        ? QStringLiteral("已对可用正文添加%1，跳过 %2 个字形。按 Ctrl+S 保存。")
+        ? QStringLiteral("已对可用正文添加%1，跳过 %2 个字形。")
               .arg(textMarkupKindName(kind)).arg(selection.skippedReviewGlyphs)
-        : QStringLiteral("已添加%1。按 Ctrl+S 保存到 PDF。").arg(textMarkupKindName(kind));
+        : QStringLiteral("已添加%1。").arg(textMarkupKindName(kind));
+    const auto saveKey = m_saveAction->shortcut().toString(QKeySequence::NativeText);
+    m_review->reviewFeedback += saveKey.isEmpty() ? QStringLiteral("请保存到 PDF。")
+                                                  : QStringLiteral("按 %1 保存到 PDF。").arg(saveKey);
     if (returnAfterMark) statusBar()->showMessage(m_review->reviewFeedback, 4500);
     updateTextReviewUi();
     m_view->setFocus();

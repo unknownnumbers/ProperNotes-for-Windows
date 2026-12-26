@@ -32,6 +32,8 @@ find_package(Qt6 6.11.3 EXACT REQUIRED COMPONENTS Core Gui Widgets Svg Xml Netwo
 qt_add_executable(ProperNotesNative WIN32
     src/main.cpp
     src/MainWindow.h src/MainWindow.cpp
+    src/MainWindowShortcuts.cpp src/ReaderShortcuts.h src/ReaderShortcuts.cpp
+    src/ShortcutEditor.h src/ShortcutEditor.cpp
     src/MainWindowUi.cpp src/MainWindowActions.cpp src/DocumentSession.h
     src/MainWindowPaper.cpp
     src/MainWindowLinks.cpp src/PdfLinks.h src/PdfLinks.cpp
@@ -58,7 +60,7 @@ qt_add_executable(ProperNotesNative WIN32
     src/ThumbnailBrowser.h src/ThumbnailBrowser.cpp
     src/SidebarPageList.h src/SidebarPageList.cpp
     src/AnnotationListPane.h src/AnnotationListPane.cpp
-    src/ToolPreferences.h
+    src/ToolPreferences.h src/CanvasPreferences.h
 )
 target_link_libraries(ProperNotesNative PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg Qt6::Xml Qt6::Network Pdf4QtLibCore)

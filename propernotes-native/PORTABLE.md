@@ -4,6 +4,16 @@ Original explanatory text: CC BY-SA 4.0. See COPYRIGHT.md.
 
 ## English (en)
 
+### Reading, writing and keyboard controls in 0.3.34
+
+- **Reading and session → Canvas navigation** chooses scrolling or zooming for the wheel, whether Ctrl reverses it, the zoom center and the middle-button drag action. Shift+wheel pans horizontally. In the canvas, hold Space and drag to pan without changing tools. A completed middle-button lasso switches to selection. Shift adds to the selection.
+- **Reading** can lock the current magnification or hide annotations. Each tab keeps its own scale. Hiding also suppresses separate PDF annotation and form appearances in the reader and page previews. It pauses annotation editing and leaves the stored PDF objects intact. Content baked into the page stays visible.
+- **Edit → Page note** (便笺) lets you drag a colored frame with the pen. For mouse or single-finger input, turn on following the current tool in Pen and input. Type the note, then use Ctrl+Enter or click outside to finish. Esc cancels. Select the note to edit its style. Use the favorites + button to save text and background colors, opacity, font, size, bold, italic and single-use or continuous behavior.
+- **Pen and input** sets smoothing from 0 to 100. Zero preserves the input path. The default preview combines queued repaints. Immediate updates can cost more on long strokes. Neither choice changes existing ink.
+- **Edit → Select all annotations on the current page** (Ctrl+A) respects the option for text review marks. Locked items stay protected. The Annotations panel can filter by lock status as well as page and type.
+- Use **View** to collapse the favorites bar. Click the edge arrow to expand. **Focus reading** (F9) hides the tabs, rail, panels and favorites bar temporarily. Use the Reading menu or F9 to return. F11 controls full screen separately.
+- **Settings → Shortcuts** lists 57 commands. Select an operation and an existing key or a new slot, then record one chord. Esc cancels recording. Each command accepts up to three shortcuts. Clear a conflicting assignment first. Restore one command or all defaults and apply settings to save. Shortcuts in this guide are defaults. P, H, E and V select pen, freehand highlighter, eraser and selection. Text fields and dialogs keep their own editing keys.
+
 ### Carrying settings to a new version
 
 Keep the original names of your old and new portable folders and place them in
@@ -407,6 +417,16 @@ launched or device-tested by the build workflow. See KNOWN-LIMITATIONS.md.
 
 ## Traditional Chinese (zh-TC)
 
+### 0.3.34 的閱讀、書寫和快捷鍵
+
+- 「設定 → 閱讀與工作階段 → 畫布導覽」可選滾輪捲動或縮放、Ctrl 暫時反轉、縮放中心及中鍵拖曳操作. Shift+滾輪橫移. 焦點在畫布時, 按住空格拖曳可暫時平移. 中鍵圈選完成後進入選取工具, 按住 Shift 可加選.
+- 「閱讀」可鎖定目前倍率或隱藏批註. 各分頁保留自己的倍率. 隱藏後正文與預覽都暫停顯示獨立 PDF 批註和表單外觀, 批註編輯也暫停. PDF 內的物件保留, 已併入頁面內容的標記仍可見.
+- 「編輯 → 便箋」可用筆拖出帶底色的框. 使用滑鼠或單指時, 先在「筆與輸入」啟用跟隨目前工具. 輸入後按 Ctrl+Enter 或點框外完成, 按 Esc 取消. 選取便箋可修改樣式. 收藏欄的「＋」可儲存文字顏色、底色、不透明度、字型、字號、粗體、斜體及單次或持續使用方式.
+- 「筆與輸入」的平滑度為 0 至 100, 設成 0 可保留原始路徑. 書寫預覽預設合併重繪, 選擇立即更新時長筆跡可能增加負載. 兩項都只影響新筆跡.
+- 「編輯 → 全選目前頁的批註」(Ctrl+A) 遵循包含正文標記的設定. 鎖定的項目仍受保護. 批註清單能同時依範圍、類型和鎖定狀態篩選.
+- 從「檢視」摺疊收藏工具列, 點頁邊箭頭展開. 「專注閱讀」(F9) 暫時隱藏分頁、側欄、面板和收藏工具列, 再按 F9 或從「閱讀」選單還原. F11 單獨切換全螢幕.
+- 「設定 → 快捷鍵」提供 57 項操作. 選擇已有按鍵或新增鍵位後錄入一個組合, 按 Esc 可取消錄入. 每項最多 3 個快捷鍵, 若衝突請先清除原有綁定. 可單項或全部還原預設, 按「套用設定」儲存. 本說明列出預設按鍵. P、H、E、V 依次選用筆、自由螢光筆、橡皮擦和選取工具. 輸入欄及對話框保留原有編輯鍵.
+
 ### 查看歷史記錄
 
 在左下角的復原或重做按鈕上按右鍵，可查看目前分頁的編輯操作。下一步列在最前面。點第 3 筆會依序復原或重做最近 3 步。在左上角的視角返回或前進按鈕上按右鍵，選一筆即可直接跳至該位置。「設定 → 閱讀與會話 → 歷史記錄」可分別設定每份文件的編輯歷史與視角歷史上限，範圍均為 0 至 1,000，預設為 100 步與 50 個位置。套用較低的上限會捨棄所有已開啟分頁中超出的記錄，設為 0 會清空並停用該類歷史。
@@ -555,6 +575,16 @@ Ctrl+Enter或點框外確認, Esc取消. Ctrl+Z/Y為內容歷史, 與視角返�
 可選遷移, 管理器支援目前/勾選/全部清理和校驗後另存恢復副本. 不代替普通儲存.
 
 ## Simplified Chinese (zh-SC)
+
+### 0.3.34 的阅读、书写和快捷键
+
+- 「设置 → 阅读与会话 → 画布导航」可选滚轮滚动或缩放、Ctrl 临时反转、缩放中心及中键拖动操作. Shift+滚轮横移. 焦点在画布时, 按住空格拖动可临时平移. 中键套索完成后进入选择工具, 按住 Shift 可加选.
+- 「阅读」可锁定当前倍率或隐藏批注. 各标签页保留自己的倍率. 隐藏后正文与预览都暂停显示独立 PDF 批注和表单外观, 批注编辑也暂停. PDF 内的对象保留, 已并入页面内容的标记仍可见.
+- 「编辑 → 便笺」可用笔拖出带底色的框. 使用鼠标或单指时, 先在「笔与输入」启用跟随当前工具. 输入后按 Ctrl+Enter 或点框外完成, 按 Esc 取消. 选中便笺可修改样式. 收藏栏的「＋」可保存文字颜色、底色、不透明度、字体、字号、粗体、斜体及单次或持续使用方式.
+- 「笔与输入」的平滑度为 0 至 100, 设为 0 可保留原始路径. 书写预览默认合并重绘, 选择立即更新时长笔迹可能增加负载. 两项都只影响新笔迹.
+- 「编辑 → 全选当前页批注」(Ctrl+A) 遵循包含正文标记的设置. 锁定项仍受保护. 批注列表能同时按范围、类型和锁定状态筛选.
+- 从「视图」折叠收藏工具栏, 点页边箭头展开. 「专注阅读」(F9) 临时隐藏标签、侧栏、面板和收藏工具栏, 再按 F9 或从「阅读」菜单恢复. F11 单独切换全屏.
+- 「设置 → 快捷键」提供 57 项操作. 选择已有按键或新增键位后录入一个组合, 按 Esc 可取消录入. 每项最多 3 个快捷键, 若冲突请先清除原有绑定. 可单项或全部恢复默认, 按「应用设置」保存. 本说明列出默认按键. P、H、E、V 依次选用笔、自由荧光笔、橡皮和选择工具. 输入框和对话框保留原有编辑键.
 
 ### 查看历史记录
 

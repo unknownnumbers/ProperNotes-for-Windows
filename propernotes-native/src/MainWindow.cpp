@@ -42,6 +42,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QMenu>
 #include <QVBoxLayout>
 #include <QVariant>
 #include <QTabBar>
@@ -211,6 +212,26 @@ void MainWindow::captureNavigationPreferences(AppPreferenceValues& values, bool 
 
 void MainWindow::applyPreferences(const AppPreferenceValues& values, bool restoreNavigation)
 {
+    const bool visibilityChanged = values.canvas.showAnnotations != m_preferences.canvas.showAnnotations;
+    if (visibilityChanged) {
+        m_view->finishGesture();
+        ++m_linkRequest;
+        ++m_linkCopyRequest;
+        if (m_pageCount > 0) {
+            cancelActiveRenders();
+            for (const int page : std::as_const(m_sidebarIcons)) {
+                if (auto* item = m_pages->item(page)) item->setData(Qt::DecorationRole, {});
+            }
+            m_sidebarReady.clear();
+            m_sidebarIcons.clear();
+        }
+        if (!values.canvas.showAnnotations && (m_tool != InkCanvas::Tool::TextSelect || activeReviewTool())) {
+            ++m_toolSerial;
+            clearFavoriteSelection();
+            m_tool = InkCanvas::Tool::Pan;
+            m_view->setTool(m_tool);
+        }
+    }
     AppPreferenceValues effective = values;
     if (m_liveFavorite && m_liveFavorite->active)
         propernotes::applyFavorite(*m_liveFavorite->active, effective.tools, effective.penColor, effective.penWidthPt);
@@ -219,6 +240,7 @@ void MainWindow::applyPreferences(const AppPreferenceValues& values, bool restor
     const bool editLimitChanged = values.editHistoryLimit != m_preferences.editHistoryLimit;
     const bool viewLimitChanged = values.viewHistoryLimit != m_preferences.viewHistoryLimit;
     m_preferences = values;
+    applyReaderShortcuts();
     if (editLimitChanged) applyEditHistoryLimit();
     if (viewLimitChanged) trimViewHistories();
     m_color = effective.penColor;
@@ -226,6 +248,9 @@ void MainWindow::applyPreferences(const AppPreferenceValues& values, bool restor
     m_updatingUi = true;
     syncStrokeStyleControls(effective.tools, effective.penWidthPt);
     if (restoreNavigation) m_navigationHost->restoreLayout(values.navigationLayout, values.sidebarVisible, values.sidebarWidth);
+    m_view->setCanvasPreferences(values.canvas);
+    m_annotationList->setAnnotationsVisible(values.canvas.showAnnotations);
+    if (visibilityChanged && m_pageCount > 0 && !m_thumbnailBrowser && !m_fileBusy) requestRender();
     m_view->setPenColor(effective.penColor);
     m_view->setPenWidth(effective.penWidthPt);
     m_view->setPenOpacity(effective.tools.opacity);
@@ -242,7 +267,8 @@ void MainWindow::applyPreferences(const AppPreferenceValues& values, bool restor
     m_view->setInputFollowsTool(values.tools.inputFollowsTool);
     QColor textColor = effective.penColor;
     textColor.setAlphaF(effective.tools.opacity);
-    m_view->setTextStyle(effective.tools.textFamily, effective.tools.textSizePt, textColor);
+    m_view->setTextStyle(effective.tools.textFamily, effective.tools.textSizePt, textColor,
+                         effective.tools.textBold, effective.tools.textItalic, effective.tools.note);
     m_pressure->setChecked(effective.tools.pressureEnabled);
     m_sensitivity->setValue(effective.tools.pressureSensitivity);
     m_eraseMode->setCurrentIndex(m_eraseMode->findData(effective.tools.eraserMode));
@@ -420,6 +446,7 @@ void MainWindow::openSettings(bool backupManager)
 {
     if (!m_preferencesLoaded || m_preferencesBusy || m_backupBusy || m_fileBusy || m_rendering || m_settingsDialog)
         return;
+    m_focusReadingAction->setChecked(false);
     m_view->finishGesture();
     const bool renderPending = m_renderTimer->isActive();
     m_renderTimer->stop();
@@ -728,6 +755,7 @@ void MainWindow::updateUi()
     const bool document = m_pageCount > 0;
     const bool ready = document && !m_fileBusy && !m_closingAll;
     const bool editable = ready && !m_readOnly;
+    const bool annotate = editable && m_preferences.canvas.showAnnotations;
     const bool textEditing = m_view->isTextEditing();
     const bool filesReady = !m_fileBusy && !m_backupBusy && !m_preferencesBusy && !m_workspaceLoading && !m_thumbnailBrowser && !m_closingAll;
     const bool preferencesReady = !m_preferencesBusy && !m_backupBusy && !m_fileBusy && m_preferencesWritable && !m_closingAll;
@@ -744,12 +772,16 @@ void MainWindow::updateUi()
     m_settingsAction->setEnabled(filesReady && m_preferencesLoaded);
     m_backupsAction->setEnabled(filesReady && m_preferencesLoaded);
     m_overviewAction->setEnabled(filesReady && document);
+    m_focusReadingAction->setEnabled(filesReady && m_preferencesLoaded && !m_settingsDialog);
     for (auto panel : {NavigationPanels::Outline, NavigationPanels::Pages, NavigationPanels::Annotations})
-        m_navigationHost->action(panel)->setEnabled(!m_settingsDialog && !m_closingAll);
+        m_navigationHost->action(panel)->setEnabled(!m_settingsDialog && !m_closingAll && !m_focusReadingAction->isChecked());
     m_colorAction->setEnabled(preferencesReady);
     m_shapeFillColorAction->setEnabled(preferencesReady);
-    m_shapeToolButton->setEnabled(editable);
-    for (auto* action : {m_penAction,m_highlighterAction,m_eraserAction,m_selectAction,m_textAction}) action->setEnabled(editable);
+    m_shapeToolButton->setEnabled(annotate);
+    for (auto* action : m_shapeToolButton->menu()->actions()) action->setEnabled(annotate);
+    for (auto* action : {m_penAction,m_highlighterAction,m_eraserAction,m_selectAction,m_textAction,m_noteAction}) action->setEnabled(annotate);
+    m_selectAllAction->setEnabled(annotate && !textEditing && !m_thumbnailBrowser && !m_settingsDialog);
+    m_deselectAction->setEnabled(ready && !textEditing && !m_thumbnailBrowser && !m_settingsDialog);
     m_panAction->setEnabled(ready);
     for (auto* widget : QVector<QWidget*>{m_width,m_opacity,m_shapeFillOpacity,m_eraserSize,m_textSize,
                                         m_pressure,m_sensitivity,m_eraseMode,m_textFamily})
@@ -757,21 +789,28 @@ void MainWindow::updateUi()
     m_followAction->setEnabled(preferencesReady);
     m_editTextMarkupsAction->setEnabled(preferencesReady);
     for (auto* action : {m_rectangleSelectAction, m_lassoSelectAction})
-        action->setEnabled(editable && preferencesReady && !m_thumbnailBrowser && !m_settingsDialog);
+        action->setEnabled(annotate && preferencesReady && !m_thumbnailBrowser && !m_settingsDialog);
     m_layout->setEnabled(preferencesReady && ready);
     m_undoAction->setEnabled(editable && !textEditing && !m_editUndo.isEmpty() &&
+                            (annotate || m_editUndo.back().structure) &&
                             (!m_editUndo.back().structure || structureEditable));
     m_redoAction->setEnabled(editable && !textEditing && !m_editRedo.isEmpty() &&
+                            (annotate || m_editRedo.back().structure) &&
                             (!m_editRedo.back().structure || structureEditable));
     m_backAction->setEnabled(ready && m_viewHistoryIndex > 0);
     m_forwardAction->setEnabled(ready && m_viewHistoryIndex + 1 < m_viewHistory.size());
     m_previousAction->setEnabled(ready && m_currentPage > 0);
     m_nextAction->setEnabled(ready && m_currentPage + 1 < m_pageCount);
     m_pageNumber->setEnabled(ready); m_pages->setEnabled(ready);
-    m_annotationList->setEnabled(ready && !m_thumbnailBrowser && !m_settingsDialog);
-    for (auto* action : {m_zoomInAction,m_zoomOutAction,m_fitAction,m_fitPageAction,m_fitHeightAction}) action->setEnabled(ready);
+    m_annotationList->setEnabled(ready && m_preferences.canvas.showAnnotations && !m_thumbnailBrowser && !m_settingsDialog);
+    m_zoomLockAction->setChecked(m_preferences.canvas.zoomLocked);
+    m_showAnnotationsAction->setChecked(m_preferences.canvas.showAnnotations);
+    for (auto* action : {m_zoomLockAction, m_showAnnotationsAction})
+        action->setEnabled(preferencesReady && !m_settingsDialog && !m_thumbnailBrowser);
+    for (auto* action : {m_zoomInAction,m_zoomOutAction,m_fitAction,m_fitPageAction,m_fitHeightAction})
+        action->setEnabled(ready && !m_preferences.canvas.zoomLocked);
     m_view->setEnabled(!m_fileBusy&&!m_closingAll);
-    m_view->setEditingEnabled(editable);
+    m_view->setEditingEnabled(annotate);
     m_pageNumber->setMaximum(std::max(1,m_pageCount));
     if (document) {
         m_pageNumber->setValue(std::max(1,m_currentPage+1));
@@ -793,6 +832,8 @@ void MainWindow::updateUi()
     m_documentBanner->setText(placeholder?QStringLiteral("尚未加载：%1\n%2\n点击标签或“文件 → 重试加载当前标签”可重试；关闭标签不会删除文件。").arg(m_path,m_tabs[m_activeTab]->loadError):
         QStringLiteral("只读：")+m_readOnlyReason+QStringLiteral(" 本版本不会覆盖此文件。"));
     QStringList warnings;
+    if (document && !m_preferences.canvas.showAnnotations)
+        warnings.append(QStringLiteral("批注已隐藏, 编辑暂停. 在「阅读」菜单勾选「显示批注」可恢复."));
     if(!m_preferencesWarning.isEmpty())warnings.append(m_preferencesWarning+QStringLiteral(" 自动备份已暂停，请在设置中重新读取有效配置。"));
     if(!m_backupWarning.isEmpty())warnings.append(m_backupWarning);
     if(!m_workspaceWarning.isEmpty())warnings.append(m_workspaceWarning+QStringLiteral(" 阅读/会话记录未保存；PDF 保存状态不受影响。"));
@@ -802,7 +843,7 @@ void MainWindow::updateUi()
     refreshTabs();
     if(m_favoritesBar){
         m_favoritesBar->setWritable(preferencesReady&&!m_closingAll&&!m_settingsDialog);
-        m_favoritesBar->setActivationEnabled(filesReady&&!m_settingsDialog);
+        m_favoritesBar->setActivationEnabled(filesReady&&!m_settingsDialog&&m_preferences.canvas.showAnnotations);
     }
     updateTextReviewUi();
     refreshReaderChrome();
@@ -888,7 +929,8 @@ void MainWindow::beginOpen(const QString& path, std::optional<PaperPageOptions> 
     m_openingTab=-1;
     const auto session=std::make_shared<DocumentSession>();session->preferences=m_services->preferences;m_allSessions->append(session);
     const QPointer<MainWindow> window(this);
-    QMetaObject::invokeMethod(m_workerContext,[session,window,path,opening,creation]{
+    QMetaObject::invokeMethod(m_workerContext,[session,window,path,opening,creation,
+                                              showAnnotations=m_preferences.canvas.showAnnotations]{
         OpenResult result;
         try {
             auto candidate=std::make_unique<PdfDocument>();
@@ -911,7 +953,7 @@ void MainWindow::beginOpen(const QString& path, std::optional<PaperPageOptions> 
                 if(valid){
                     const auto size=result.geometry.front().displaySize;
                     const qreal density=std::max(qreal(1e-6),std::min({qreal(1),16000/size.width(),16000/size.height(),std::sqrt(6000000/(size.width()*size.height()))}));
-                    const auto first=candidate->renderPage(0,density);
+                    const auto first=candidate->renderPage(0,density,showAnnotations);
                     if(!first||!first.pdfToImage.isInvertible())result.error=first.error.isEmpty()?QStringLiteral("PDF 首页无法完整显示。"):first.error;
                     else if(creation && !candidate->save(path))result.error=candidate->lastError();
                     else {
@@ -1151,7 +1193,7 @@ void MainWindow::performSave(const QString& path, const QByteArray& expectedTarg
                 window->showError(error.isEmpty() ? QStringLiteral("保存未获确认，当前笔迹仍保留。请核对目标文件。") : error);
                 return;
             }
-            window->statusBar()->showMessage(QStringLiteral("PDF 已保存 · 重开可继续编辑本程序的笔迹和文字框"));
+            window->statusBar()->showMessage(QStringLiteral("PDF 已保存 · 重开可继续编辑本程序的批注"));
             if (continuation)
                 continuation();
         }, Qt::QueuedConnection);

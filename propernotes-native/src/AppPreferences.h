@@ -6,6 +6,8 @@
 #include <QString>
 #include <QStringList>
 #include "ToolPreferences.h"
+#include "CanvasPreferences.h"
+#include "ReaderShortcuts.h"
 #include "FavoriteTools.h"
 #include "PaperStyles.h"
 
@@ -46,6 +48,8 @@ struct AppPreferenceValues {
     int editHistoryLimit = DefaultEditHistoryLimit;
     int viewHistoryLimit = DefaultViewHistoryLimit;
     BookmarkZoomPreferences bookmarkZoom;
+    CanvasPreferences canvas;
+    ShortcutOverrides shortcuts;
     QColor penColor = QColor(QStringLiteral("#202833"));
     qreal penWidthPt = 2.5;
     ToolPreferences tools;

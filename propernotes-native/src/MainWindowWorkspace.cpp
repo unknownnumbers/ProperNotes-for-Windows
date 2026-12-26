@@ -77,7 +77,7 @@ void MainWindow::buildWorkspaceUi() {
     file->addAction(m_openAction); m_recentMenu=file->addMenu(QStringLiteral("最近文件"));
     m_recentAction=m_recentMenu->menuAction(); connect(m_recentMenu,&QMenu::aboutToShow,this,&MainWindow::refreshRecentMenu);
     file->addSeparator();file->addAction(m_saveAction);file->addAction(m_saveAsAction);
-    m_closeTabAction=file->addAction(QStringLiteral("关闭当前标签"));m_closeTabAction->setShortcut(QKeySequence::Close);
+    m_closeTabAction=file->addAction(QStringLiteral("关闭当前标签"));
     connect(m_closeTabAction,&QAction::triggered,this,[this]{closeTab(m_activeTab);});
     auto* retry=file->addAction(QStringLiteral("重试加载当前标签"));
     connect(retry,&QAction::triggered,this,[this]{if(m_activeTab>=0&&!m_tabs[m_activeTab]->loaded)activateTab(m_activeTab);});
@@ -89,16 +89,12 @@ void MainWindow::buildWorkspaceUi() {
     connect(reload,&QAction::triggered,this,[this]{
         if(!m_workspaceBusy&&!m_fileBusy&&!m_backupBusy&&!m_preferencesBusy&&!m_closingAll)loadWorkspace();
     });
-    auto addCycle=[this](const QKeySequence& shortcut,int direction){
-        auto* action=new QAction(this);action->setShortcut(shortcut);addAction(action);
-        connect(action,&QAction::triggered,this,[this,direction]{if(!m_tabs.isEmpty())activateTab((m_activeTab+direction+int(m_tabs.size()))%int(m_tabs.size()));});
-    };
-    addCycle(QKeySequence(Qt::CTRL|Qt::Key_Tab),1);addCycle(QKeySequence(Qt::CTRL|Qt::SHIFT|Qt::Key_Tab),-1);
     m_workspaceTimer=new QTimer(this);m_workspaceTimer->setSingleShot(true);m_workspaceTimer->setInterval(650);
     connect(m_workspaceTimer,&QTimer::timeout,this,[this]{saveWorkspace();});
     m_favoritesBar=new FavoritesBar(m_view->viewport());
     auto* view=menuBar()->addMenu(QStringLiteral("视图"));
     view->addAction(m_favoritesBar->visibilityAction());
+    view->addAction(m_favoritesBar->collapseAction());
     for (auto panel : {NavigationPanels::Outline, NavigationPanels::Pages, NavigationPanels::Annotations})
         view->addAction(m_navigationHost->action(panel));
     view->addAction(m_overviewAction);
@@ -110,6 +106,7 @@ void MainWindow::buildWorkspaceUi() {
     connect(m_favoritesBar,&FavoritesBar::selectionOptionsRequested,this,[this](const QPoint& position){
         QMenu options(this);
         options.addAction(m_rectangleSelectAction); options.addAction(m_lassoSelectAction);
+        options.addAction(m_selectAllAction);
         options.addSeparator();
         options.addAction(m_editTextMarkupsAction);
         options.addSeparator(); options.addAction(m_cutObjectsAction); options.addAction(m_copyObjectsAction); options.addAction(m_pasteObjectsAction);
@@ -123,6 +120,7 @@ void MainWindow::buildWorkspaceUi() {
         auto values=m_preferences;values.favoritesBar=bar;persistPreferences(values);
     });
     buildReaderChrome();
+    buildReaderShortcuts();
     applyPreferences(m_preferences);
 }
 
@@ -405,6 +403,7 @@ bool MainWindow::effectiveLassoSelection() const
 }
 void MainWindow::clearFavoriteSelection() {if(m_liveFavorite)m_liveFavorite->active.reset();}
 void MainWindow::applyFavorite(const FavoriteTool& favorite) {
+    if (!m_preferences.canvas.showAnnotations && favorite.tool != InkCanvas::Tool::Pan) return;
     if(m_fileBusy||m_backupBusy||m_preferencesBusy||m_thumbnailBrowser||m_settingsDialog||m_closingAll)return;
     if (favorite.markupKind && (m_pageCount < 1 || m_readOnly)) return;
     m_view->finishGesture();

@@ -66,6 +66,7 @@ constexpr int MarkupFormatVersion = 3;
 constexpr int HighlighterFormatVersion = 4;
 constexpr int ShapeFormatVersion = 5;
 constexpr int ObjectEditFormatVersion = 6;
+constexpr int NoteFormatVersion = 7;
 constexpr qint64 MaxFileBytes = 512LL * 1024 * 1024;
 constexpr qsizetype MaxMetadataBytes = 64 * 1024 * 1024;
 constexpr qsizetype MaxTotalPoints = 2'000'000;
@@ -205,7 +206,7 @@ bool supportedEditVersion(double version)
 {
     return version == InkFormatVersion || version == TextFormatVersion
         || version == MarkupFormatVersion || version == HighlighterFormatVersion || version == ShapeFormatVersion
-        || version == ObjectEditFormatVersion;
+        || version == ObjectEditFormatVersion || version == NoteFormatVersion;
 }
 
 int strokeFormatVersion(const InkStroke& stroke)
@@ -257,6 +258,7 @@ QByteArray strokeDigest(const InkStroke& stroke)
 void validateTextBox(const TextBox& box)
 {
     if (box.id.isNull() || !box.color.isValid() || !validTextBoxGeometry(box)
+        || (box.isNote() && box.noteFill.alpha() == 0)
         || box.fontFamily.trimmed().isEmpty() || box.fontFamily.size() > 256
         || box.text.size() > MaxTextLength || box.text.contains(QChar::Null)
         || box.fontFamily.contains(QChar::Null))
@@ -286,6 +288,9 @@ QJsonObject textBoxJson(const TextBox& box)
         { "rect", QJsonArray { box.rect.x(), box.rect.y(), box.rect.width(), box.rect.height() } },
         { "text", box.text }, { "fontFamily", box.fontFamily },
         { "fontSizePt", box.fontSizePt }, { "color", box.color.name(QColor::HexArgb) } };
+    if (box.isNote()) result.insert("noteFill", box.noteFill.name(QColor::HexArgb));
+    if (box.bold) result.insert("bold", true);
+    if (box.italic) result.insert("italic", true);
     if (box.rotationDegrees != 0)
         result.insert("rotationDegrees", box.rotationDegrees);
     return result;
@@ -493,12 +498,16 @@ int formatVersionFor(const QVector<PageAnnotations>& pages)
 {
     int version = TextFormatVersion;
     for (const auto& page : pages) {
+        if (std::any_of(page.textBoxes.cbegin(), page.textBoxes.cend(), [](const TextBox& box) {
+                return box.isNote() || box.bold || box.italic;
+            }))
+            return NoteFormatVersion;
         if (pageHasLockedObject(page)
             || std::any_of(page.textBoxes.cbegin(), page.textBoxes.cend(), [](const TextBox& box) {
                 return box.rotationDegrees != 0;
             }))
-            return ObjectEditFormatVersion;
-        if (!page.shapes.isEmpty()) version = ShapeFormatVersion;
+            version = ObjectEditFormatVersion;
+        if (version < ShapeFormatVersion && !page.shapes.isEmpty()) version = ShapeFormatVersion;
         if (version < HighlighterFormatVersion && std::any_of(page.strokes.cbegin(), page.strokes.cend(), [](const InkStroke& stroke) {
             return stroke.kind == InkStrokeKind::Highlighter;
         }))
@@ -656,7 +665,18 @@ QVector<PageAnnotations> parseEditData(const QByteArray& bytes, int pageCount, i
             const bool rotated = !rotation.isUndefined();
             if (rotated && (version < ObjectEditFormatVersion || !rotation.isDouble() || rotation.toDouble() == 0))
                 fail(QStringLiteral("原生文字框旋转字段无效。"));
-            if (object.size() != 6 + int(locked) + int(rotated) || !object.value("id").isString()
+            const bool note = object.contains("noteFill");
+            const bool bold = object.contains("bold");
+            const bool italic = object.contains("italic");
+            const QColor noteFill = note ? QColor(object.value("noteFill").toString()) : QColor();
+            if (((note || bold || italic) && version < NoteFormatVersion)
+                || (note && (!noteFill.isValid() || !noteFill.alpha()
+                    || object.value("noteFill").toString() != noteFill.name(QColor::HexArgb)))
+                || (bold && !object.value("bold").toBool())
+                || (italic && !object.value("italic").toBool()))
+                fail(QStringLiteral("原生便笺或文字样式无效。"));
+            if (object.size() != 6 + int(locked) + int(rotated) + int(note) + int(bold) + int(italic)
+                || !object.value("id").isString()
                 || !object.value("text").isString() || !object.value("fontFamily").isString()
                 || !object.value("color").isString() || !object.value("fontSizePt").isDouble()
                 || !object.value("rect").isArray())
@@ -667,6 +687,9 @@ QVector<PageAnnotations> parseEditData(const QByteArray& bytes, int pageCount, i
                 fail(QStringLiteral("原生文字框坐标无效."));
             TextBox box;
             box.locked = locked;
+            box.noteFill = noteFill;
+            box.bold = bold;
+            box.italic = italic;
             box.rotationDegrees = rotation.toDouble();
             box.id = QUuid(object.value("id").toString());
             box.rect = QRectF(rect[0].toDouble(), rect[1].toDouble(), rect[2].toDouble(), rect[3].toDouble());
@@ -697,8 +720,8 @@ QVector<PageAnnotations> parseEditData(const QByteArray& bytes, int pageCount, i
         fail(QStringLiteral("原生荧光笔数据不完整，不允许丢弃未知批注。"));
     if (version == ShapeFormatVersion && shapeBudget.count == 0)
         fail(QStringLiteral("原生形状数据不完整，不允许丢弃未知批注。"));
-    if (version == ObjectEditFormatVersion && formatVersionFor(result) != ObjectEditFormatVersion)
-        fail(QStringLiteral("原生批注锁定或文字框旋转数据不完整。"));
+    if (version >= ObjectEditFormatVersion && formatVersionFor(result) != version)
+        fail(QStringLiteral("原生批注锁定、旋转或文字样式数据不完整。"));
     if (version != InkFormatVersion) {
         if (root.size() != 4 || !root.value("textAppearances").isObject())
             fail(QStringLiteral("原生外观索引缺失或含未知数据."));
@@ -1518,7 +1541,7 @@ pdf::PDFDocument withAnnotations(const LoadedState& state)
     auto pdfVersion = state.base.getInfo()->version;
     // Squiggly, Multiply and translucent appearances require PDF 1.4.
     // The LockedContents annotation flag was introduced in PDF 1.7.
-    const bool hasLocks = dataVersion == ObjectEditFormatVersion
+    const bool hasLocks = dataVersion >= ObjectEditFormatVersion
         && std::any_of(state.pages.cbegin(), state.pages.cend(), pageHasLockedObject);
     const int minimumMinor = hasLocks ? 7 : dataVersion >= MarkupFormatVersion ? 4 : 0;
     if (minimumMinor && (pdfVersion.major < 1 || (pdfVersion.major == 1 && pdfVersion.minor < minimumMinor)))
@@ -3031,6 +3054,7 @@ bool PdfDocument::setAnnotations(int index, const PageAnnotations& annotations)
             if (!box.color.isValid())
                 fail(QStringLiteral("文字框颜色无效."));
             box.color = QColor(box.color.name(QColor::HexArgb));
+            if (box.isNote()) box.noteFill = QColor(box.noteFill.name(QColor::HexArgb));
         }
         for (auto& markup : normalized.textMarkups) {
             if (!markup.color.isValid())
@@ -3100,7 +3124,7 @@ bool PdfDocument::setStrokes(int index, const QVector<InkStroke>& strokes)
     return setAnnotations(index, page);
 }
 
-RenderedPage PdfDocument::renderPage(int index, qreal pixelsPerPoint)
+RenderedPage PdfDocument::renderPage(int index, qreal pixelsPerPoint, bool showAnnotations)
 {
     RenderedPage result;
     try {
@@ -3134,12 +3158,14 @@ RenderedPage PdfDocument::renderPage(int index, qreal pixelsPerPoint)
         pdf::PDFRenderer renderer(&document, &fonts, &profiles, colors.data(), &optional, features, mesh);
         QPainter painter(&result.image);
         auto errors = renderer.render(&painter, result.pdfToImage, size_t(index));
-        pdf::PDFAnnotationManager annotations(&fonts, &profiles, &cms, &optional, mesh,
-            features, pdf::PDFAnnotationManager::Target::View, nullptr);
-        annotations.setDocument(modified);
-        pdf::PDFTextLayoutGetter layout(nullptr, index);
-        const auto convertor = colors->getColorConvertor();
-        annotations.drawPage(&painter, index, nullptr, layout, result.pdfToImage, convertor, errors);
+        if (showAnnotations) {
+            pdf::PDFAnnotationManager annotations(&fonts, &profiles, &cms, &optional, mesh,
+                features, pdf::PDFAnnotationManager::Target::View, nullptr);
+            annotations.setDocument(modified);
+            pdf::PDFTextLayoutGetter layout(nullptr, index);
+            const auto convertor = colors->getColorConvertor();
+            annotations.drawPage(&painter, index, nullptr, layout, result.pdfToImage, convertor, errors);
+        }
         painter.end();
         QStringList failures;
         for (const auto& error : errors) {

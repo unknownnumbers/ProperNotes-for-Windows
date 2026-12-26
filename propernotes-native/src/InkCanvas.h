@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "InkData.h"
+#include "CanvasPreferences.h"
 #include "PdfTextLayer.h"
 #include <QImage>
 #include <QPointer>
@@ -26,7 +27,7 @@ namespace propernotes {
 class InkCanvas final : public QWidget {
     Q_OBJECT
 public:
-    enum class Tool { Pen, ObjectEraser, Pan, Select, TextBox, TextSelect, Highlighter, Line, Arrow, Rectangle, Ellipse };
+    enum class Tool { Pen, ObjectEraser, Pan, Select, TextBox, TextSelect, Highlighter, Line, Arrow, Rectangle, Ellipse, Note };
     enum class EraseMode { WholeStroke, PartialStroke };
     enum class SelectionShape { Rectangle, Lasso };
     enum class FinishReason { ForcedCommit, NormalRelease };
@@ -41,6 +42,8 @@ public:
     PageAnnotations pageAnnotations() const { return m_annotations; }
     void clearPage();
     void setTool(Tool tool);
+    void setTemporaryPan(bool active);
+    void setCanvasPreferences(const CanvasPreferences& options) { m_options = options; }
     Tool tool() const { return m_tool; }
     static std::optional<ShapeKind> shapeKind(Tool tool);
     void setShapeStyle(const ShapeStyle& style) { m_shapeStyle = style; }
@@ -56,7 +59,8 @@ public:
     void setSelectionShape(SelectionShape shape);
     void setTouchAndMouseAnnotate(bool enabled);
     void setTextReviewActive(bool active);
-    void setTextStyle(const QString& family, qreal sizePt, const QColor& color);
+    void setTextStyle(const QString& family, qreal sizePt, const QColor& color,
+                      bool bold, bool italic, const PageNoteStyle& note);
     void setEditingEnabled(bool enabled);
     void setDarkTheme(bool dark) { m_darkTheme = dark; update(); }
     void setZoom(qreal zoom);
@@ -71,6 +75,8 @@ public:
     bool isTextEditing() const { return m_editor != nullptr; }
     QSet<QUuid> selectionIds() const { return m_selection; }
     bool hasObjectSelection() const;
+    bool hasEditableSelection() const;
+    void deleteSelection();
     bool hasCuttableObjects() const;
     PageAnnotations selectedObjects() const;
     void selectObjects(const QSet<QUuid>& ids, bool includeTextMarkups = false);
@@ -91,6 +97,7 @@ signals:
                               const propernotes::PageAnnotations& after, const QString& reason, const QUuid& focusId);
     void normalToolCompleted(propernotes::InkCanvas::Tool tool, const QString& reason);
     void selectionChanged();
+    void middleLassoCompleted();
     void objectCutRequested();
     void objectCopyRequested();
     void textEditingChanged(bool editing);
@@ -143,13 +150,11 @@ private:
     void positionEditor();
     bool hasTransformSelection() const;
     bool hasSelectedTextMarkup() const;
-    bool hasEditableSelection() const;
     QRectF selectionBounds() const;
     template<class Object> bool selectedForEdit(const Object& object) const
     {
         return !object.locked && m_selection.contains(object.id);
     }
-    void deleteSelection();
     void updateSelectionActions();
     QToolButton* selectionActionAt(const QPointF& position) const;
     void beginObjectStyleEdit();
@@ -178,6 +183,13 @@ private:
     static constexpr int MaximumLassoPoints = 2048;
     int m_pageIndex = -1;
     Tool m_tool = Tool::Pen;
+    CanvasPreferences m_options;
+    int m_strokeSmoothing = 0;
+    bool m_immediateStroke = false;
+    bool m_middleLassoActive = false;
+    bool m_middleButtonDown = false;
+    bool m_temporaryPan = false;
+    InkPoint m_lastMeasuredPoint;
     Gesture m_gesture = Gesture::None;
     Source m_source = Source::None;
     EraseMode m_eraseMode = EraseMode::WholeStroke;
@@ -198,6 +210,9 @@ private:
     QString m_textFamily = QStringLiteral("Segoe UI");
     qreal m_textSizePt = 12;
     QColor m_textColor = QColor("#202833");
+    bool m_textBold = false;
+    bool m_textItalic = false;
+    PageNoteStyle m_noteStyle;
     qreal m_zoom = 1.0;
     qreal m_imageScale = 1.0;
     qreal m_rasterScale = 1.0;

@@ -71,6 +71,9 @@ void DocumentView::setDocument(const QVector<PageGeometry>& pages, const QMap<in
     m_pages = pages;
     m_annotations = annotations;
     m_currentPage = pages.isEmpty() ? -1 : 0;
+    // Start a new locked tab at fit width. Restoring an existing tab then
+    // replaces this initial value with the saved scale and its original mode.
+    if (m_options.zoomLocked) m_zoomMode = ZoomMode::FitWidth;
     if (m_zoomMode != ZoomMode::Free)
         m_zoom = fittedZoom();
     rebuildLayout();
@@ -244,7 +247,7 @@ void DocumentView::showSearchResult(int page, const QVector<TextMarkupQuad>& qua
     QScopedValueRollback<bool> adjusting(m_adjusting, true);
     finishGesture();
     m_currentPage = page;
-    if (m_zoomMode != ZoomMode::Free)
+    if (!m_options.zoomLocked && m_zoomMode != ZoomMode::Free)
         m_zoom = fittedZoom();
     rebuildLayout();
     const QRectF pageRect = m_pages[page].pdfRect.normalized();
@@ -542,8 +545,10 @@ void DocumentView::applyViewState(const ViewState& state, bool fromBookmark)
     finishGesture();
     m_currentPage = state.page;
     m_layout = state.layout;
-    m_zoomMode = state.zoomMode;
-    m_zoom = state.zoomMode == ZoomMode::Free ? boundedZoom(state.zoom) : boundedFitZoom(state.zoom);
+    if (!m_options.zoomLocked || !fromBookmark) {
+        m_zoomMode = state.zoomMode;
+        m_zoom = state.zoomMode == ZoomMode::Free ? boundedZoom(state.zoom) : boundedFitZoom(state.zoom);
+    }
     if (fromBookmark) m_bookmarkPlacement = BookmarkPlacement{state, size()};
     rebuildLayout();
     restoreAnchor(state);
@@ -561,7 +566,7 @@ void DocumentView::setLayoutMode(LayoutMode mode)
     finishGesture();
     const ViewState anchor = captureViewState();
     m_layout = mode;
-    if (m_zoomMode != ZoomMode::Free)
+    if (!m_options.zoomLocked && m_zoomMode != ZoomMode::Free)
         m_zoom = fittedZoom();
     rebuildLayout();
     restoreAnchor(anchor);
@@ -571,6 +576,7 @@ void DocumentView::setLayoutMode(LayoutMode mode)
 
 void DocumentView::setZoomMode(ZoomMode mode)
 {
+    if (m_options.zoomLocked) return;
     m_bookmarkPlacement.reset();
     QScopedValueRollback<bool> adjusting(m_adjusting, true);
     finishGesture();
@@ -587,7 +593,7 @@ void DocumentView::setZoomMode(ZoomMode mode)
 
 void DocumentView::setZoom(qreal zoom, const QPointF& viewportAnchor)
 {
-    if (!std::isfinite(zoom))
+    if (m_options.zoomLocked || !std::isfinite(zoom))
         return;
     // A fit below the manual minimum must not turn a zoom-out wheel gesture
     // into a jump in the opposite direction to 25 percent.
@@ -619,7 +625,7 @@ void DocumentView::goToPage(int page)
     QScopedValueRollback<bool> adjusting(m_adjusting, true);
     finishGesture();
     m_currentPage = page;
-    if (m_zoomMode != ZoomMode::Free)
+    if (!m_options.zoomLocked && m_zoomMode != ZoomMode::Free)
         m_zoom = fittedZoom();
     rebuildLayout();
     ViewState state;
@@ -635,6 +641,8 @@ void DocumentView::goToPage(int page)
 
 void DocumentView::configureCanvas(InkCanvas* canvas)
 {
+    canvas->setCanvasPreferences(m_options);
+    canvas->setTemporaryPan(m_temporaryPan);
     canvas->setTool(m_tool);
     canvas->setSelectionShape(m_selectionShape);
     canvas->setPenColor(m_penColor);
@@ -649,7 +657,7 @@ void DocumentView::configureCanvas(InkCanvas* canvas)
     canvas->setEditTextMarkups(m_editTextMarkups);
     canvas->setTouchAndMouseAnnotate(m_inputFollowsTool);
     canvas->setTextReviewActive(m_textReviewActive);
-    canvas->setTextStyle(m_textFamily, m_textSize, m_textColor);
+    canvas->setTextStyle(m_textFamily, m_textSize, m_textColor, m_textBold, m_textItalic, m_noteStyle);
     canvas->setDarkTheme(m_dark);
     canvas->setZoom(m_zoom);
     bool penContact = false;
@@ -740,6 +748,7 @@ void DocumentView::refreshVisible()
                     Q_EMIT annotationsCommitted(index, before, after, reason, focus);
                 });
             connect(canvas, &InkCanvas::normalToolCompleted, this, &DocumentView::normalToolCompleted);
+            connect(canvas, &InkCanvas::middleLassoCompleted, this, &DocumentView::middleLassoCompleted);
             connect(canvas, &InkCanvas::selectionChanged, this, [this, canvas, page] {
                 if (m_canvases.value(page) != canvas) return;
                 if (m_pendingObjectPage >= 0 && canvas->hasFocus() && !canvas->selectionIds().isEmpty())
@@ -1038,7 +1047,7 @@ void DocumentView::resizeEvent(QResizeEvent* event)
     if (m_rebuilding)
         return;
     const bool scrollBarResize = bookmark && bookmark->readerSize == size();
-    if (!scrollBarResize && m_zoomMode != ZoomMode::Free)
+    if (!scrollBarResize && !m_options.zoomLocked && m_zoomMode != ZoomMode::Free)
         m_zoom = fittedZoom();
     rebuildLayout();
     restoreAnchor(anchor);
@@ -1075,9 +1084,7 @@ void DocumentView::paintEvent(QPaintEvent*)
 
 void DocumentView::wheelEvent(QWheelEvent* event)
 {
-    if (event->modifiers().testFlag(Qt::ControlModifier)) {
-        const qreal delta = event->angleDelta().y() != 0 ? event->angleDelta().y() : event->pixelDelta().y();
-        setZoom(m_zoom * std::pow(1.0015, delta), event->position());
+    if (hasActiveGesture()) {
         event->accept();
         return;
     }
@@ -1090,6 +1097,14 @@ void DocumentView::wheelEvent(QWheelEvent* event)
     // vertical component of a Shift + wheel gesture into horizontal motion.
     const bool vertical = (pixels.y() != 0 || angle.y() != 0) &&
         (pixels.isNull() ? std::abs(angle.y()) >= std::abs(angle.x()) : std::abs(pixels.y()) >= std::abs(pixels.x()));
+    const bool ctrl = modifiers.testFlag(Qt::ControlModifier);
+    if (vertical && !shiftOnly && (m_options.wheelZoom != (ctrl && m_options.ctrlInverts))) {
+        const qreal delta = angle.y() != 0 ? angle.y() : pixels.y();
+        const auto anchor = m_options.zoomAtPointer ? event->position() : QPointF(-1, -1);
+        if (!m_options.zoomLocked) setZoom(m_zoom * std::pow(1.0015, delta), anchor);
+        event->accept();
+        return;
+    }
     if (shiftOnly && vertical) {
         auto* bar = horizontalScrollBar();
         if (!hasActiveGesture() && bar->maximum() > bar->minimum()) {
@@ -1106,7 +1121,13 @@ void DocumentView::wheelEvent(QWheelEvent* event)
         return;
     }
     m_shiftWheelRemainder = 0;
-    QAbstractScrollArea::wheelEvent(event);
+    if (ctrl) {
+        // QScrollBar otherwise treats Ctrl as a page-sized step.
+        QWheelEvent scroll(event->position(), event->globalPosition(), pixels, angle, event->buttons(),
+            modifiers & ~Qt::ControlModifier, event->phase(), event->inverted(), event->source(), event->pointingDevice());
+        QAbstractScrollArea::wheelEvent(&scroll);
+        event->setAccepted(scroll.isAccepted());
+    } else QAbstractScrollArea::wheelEvent(event);
 }
 
 void DocumentView::finishGesture()
@@ -1143,12 +1164,15 @@ void DocumentView::clearSelection()
     clearTextSelection();
 }
 
-int DocumentView::objectSelectionPage() const
+int DocumentView::objectSelectionPage(bool forDelete) const
 {
+    const auto eligible = [forDelete](const InkCanvas* canvas) {
+        return forDelete ? canvas->hasEditableSelection() : canvas->hasObjectSelection();
+    };
     if (!m_editing || m_tool != InkCanvas::Tool::Select) return -1;
     if (m_objectActionPage >= 0) {
         const auto* canvas = m_canvases.value(m_objectActionPage, nullptr);
-        return canvas && m_visible.contains(m_objectActionPage) && canvas->hasObjectSelection() ? m_objectActionPage : -1;
+        return canvas && m_visible.contains(m_objectActionPage) && eligible(canvas) ? m_objectActionPage : -1;
     }
 
     const auto* focus = QApplication::focusWidget();
@@ -1158,16 +1182,24 @@ int DocumentView::objectSelectionPage() const
         const auto* canvas = m_canvases.value(page, nullptr);
         if (!canvas) continue;
         if (canvas == focus || (focus && canvas->isAncestorOf(focus)))
-            return canvas->hasObjectSelection() ? page : -1;
+            return eligible(canvas) ? page : -1;
         if (!canvas->selectionIds().isEmpty()) {
             ambiguous = ambiguous || selectedPage >= 0;
             selectedPage = page;
         }
     }
-    return !ambiguous && selectedPage >= 0 && m_canvases.value(selectedPage)->hasObjectSelection() ? selectedPage : -1;
+    return !ambiguous && selectedPage >= 0 && eligible(m_canvases.value(selectedPage)) ? selectedPage : -1;
 }
 
 bool DocumentView::hasSelectedObjects() const { return objectSelectionPage() >= 0; }
+bool DocumentView::canDeleteSelection() const { return objectSelectionPage(true) >= 0; }
+
+void DocumentView::deleteSelection()
+{
+    if (hasActiveGesture() || isTextEditing()) return;
+    const int page = objectSelectionPage(true);
+    if (page >= 0) m_canvases.value(page)->deleteSelection();
+}
 
 bool DocumentView::hasCuttableObjects() const
 {
@@ -1190,13 +1222,14 @@ void DocumentView::clearPendingObjectSelection()
     m_pendingObjectIncludesMarkup = false;
 }
 
-void DocumentView::selectPageObjects(int page, const QSet<QUuid>& ids)
+void DocumentView::selectPageObjects(int page, const QSet<QUuid>& ids, bool includeTextMarkups)
 {
     if (!m_editing || m_tool != InkCanvas::Tool::Select || page < 0 || page >= m_pages.size()) return;
     clearSelection();
     if (ids.isEmpty() || !m_visible.contains(page)) return;
     m_pendingObjectPage = page;
     m_pendingObjectIds = ids;
+    m_pendingObjectIncludesMarkup = includeTextMarkups && m_editTextMarkups;
     applyPendingObjectSelection(page);
 }
 
@@ -1254,6 +1287,37 @@ void DocumentView::applyPendingObjectSelection(int page)
     canvas->selectObjects(ids, includeTextMarkups);
 }
 
+void DocumentView::setCanvasPreferences(const CanvasPreferences& options)
+{
+    if (m_options == options) return;
+    const bool resetImages = m_options.showAnnotations != options.showAnnotations;
+    if (resetImages) finishGesture();
+    // Fit scales can be below the 25% manual minimum. Preserve their mode
+    // for session and bookmark serialization even while auto-fit is paused.
+    if (options.zoomLocked != m_options.zoomLocked) m_bookmarkPlacement.reset();
+    m_options = options;
+    if (!resetImages) {
+        for (auto* canvas : std::as_const(m_canvases)) canvas->setCanvasPreferences(options);
+        return;
+    }
+    // Raster images also carry external annotations and widget appearances.
+    // Keep the document model and the reading position, discard only views.
+    clearPendingObjectSelection();
+    invalidateRequest();
+    const auto old = m_canvases;
+    m_canvases.clear();
+    for (auto* canvas : old) {
+        canvas->hide();
+        canvas->deleteLater();
+    }
+    m_cache.clear();
+    m_errors.clear();
+    m_rasterScales.clear();
+    m_editing = m_editing && options.showAnnotations;
+    refreshVisible();
+    Q_EMIT selectionChanged();
+}
+
 void DocumentView::setTool(InkCanvas::Tool tool)
 {
     if (m_tool == tool)
@@ -1271,6 +1335,7 @@ void DocumentView::setTool(InkCanvas::Tool tool)
 #define PROPERNOTES_CANVAS_OPTION(method, member, type, setter) \
 void DocumentView::method(type value) { member = value; for (auto* canvas : std::as_const(m_canvases)) canvas->setter(value); }
 PROPERNOTES_CANVAS_OPTION(setSelectionShape, m_selectionShape, InkCanvas::SelectionShape, setSelectionShape)
+PROPERNOTES_CANVAS_OPTION(setTemporaryPan, m_temporaryPan, bool, setTemporaryPan)
 PROPERNOTES_CANVAS_OPTION(setPenColor, m_penColor, const QColor&, setPenColor)
 PROPERNOTES_CANVAS_OPTION(setPenWidth, m_penWidth, qreal, setPenWidth)
 PROPERNOTES_CANVAS_OPTION(setPenOpacity, m_penOpacity, qreal, setPenOpacity)
@@ -1308,14 +1373,17 @@ void DocumentView::setDarkTheme(bool dark)
     viewport()->update();
 }
 
-void DocumentView::setTextStyle(const QString& family, qreal size, const QColor& color)
+void DocumentView::setTextStyle(const QString& family, qreal size, const QColor& color,
+                                bool bold, bool italic, const PageNoteStyle& note)
 {
     m_textFamily = family; m_textSize = size; m_textColor = color;
+    m_textBold = bold; m_textItalic = italic; m_noteStyle = note;
     for (auto* canvas : std::as_const(m_canvases))
-        canvas->setTextStyle(family, size, color);
+        canvas->setTextStyle(family, size, color, bold, italic, note);
 }
 void DocumentView::setEditingEnabled(bool enabled)
 {
+    enabled = enabled && m_options.showAnnotations;
     if (!enabled) clearPendingObjectSelection();
     m_editing = enabled;
     for (auto it = m_canvases.cbegin(); it != m_canvases.cend(); ++it)

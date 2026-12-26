@@ -597,6 +597,23 @@ void NavigationPanels::floatPanel(Panel panel)
     syncGroups();
 }
 
+void NavigationPanels::setReadingFocus(bool focused)
+{
+    if (focused == !m_layoutBeforeFocus.isEmpty()) return;
+    stopDrag();
+    if (focused) m_layoutBeforeFocus = layoutState();
+    {
+        QScopedValueRollback guard(m_changing, true);
+        for (int i = 0; i < Count; ++i) {
+            auto* dock = m_groups[i].dock;
+            if (focused) m_visibleBeforeFocus[i] = !dock->isHidden();
+            dock->setVisible(!focused && m_visibleBeforeFocus[i]);
+        }
+    }
+    if (!focused) m_layoutBeforeFocus.clear();
+    syncGroups();
+}
+
 void NavigationPanels::setAllOpen(bool open)
 {
     {

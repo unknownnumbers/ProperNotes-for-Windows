@@ -122,6 +122,7 @@ QString favoriteSymbol(const FavoriteTool& favorite)
     case InkCanvas::Tool::Highlighter:return QStringLiteral("highlighter");
     case InkCanvas::Tool::ObjectEraser:return QStringLiteral("eraser");
     case InkCanvas::Tool::TextBox:return QStringLiteral("textbox");
+    case InkCanvas::Tool::Note:return QStringLiteral("annotation-note");
     case InkCanvas::Tool::TextSelect:return QStringLiteral("textselect");
     case InkCanvas::Tool::Pan:return QStringLiteral("hand");
     case InkCanvas::Tool::Select:return favorite.lassoSelection?QStringLiteral("lasso"):QStringLiteral("select");
@@ -178,6 +179,8 @@ public:
             m_badge = QString::number(favorite.tools.shapeToolPreference(*shape).style.widthPt, 'g', 3);
         else if (favorite.tool == InkCanvas::Tool::TextBox)
             m_badge = QString::number(favorite.tools.textSizePt, 'g', 3);
+        else if (favorite.tool == InkCanvas::Tool::Note)
+            m_badge = QString::number(favorite.tools.note.sizePt, 'g', 3);
         else if (favorite.tool == InkCanvas::Tool::ObjectEraser)
             m_badge = QString::number(favorite.tools.eraserRadiusPt, 'g', 3);
         else if (favorite.tool == InkCanvas::Tool::Pen || favorite.tool == InkCanvas::Tool::Highlighter)

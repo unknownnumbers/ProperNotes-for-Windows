@@ -18,6 +18,7 @@ const QByteArray LayoutPrefix("PND2\n");
 
 QByteArray NavigationPanels::layoutState() const
 {
+    if (!m_layoutBeforeFocus.isEmpty()) return m_layoutBeforeFocus;
     QJsonArray groups;
     for (int g = 0; g < Count; ++g) {
         QJsonArray members;

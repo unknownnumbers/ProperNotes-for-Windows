@@ -28,8 +28,6 @@ struct MainWindow::FavoriteState {
 struct MainWindow::ReviewState {
     QAction* select = nullptr;
     QAction* copy = nullptr;
-    QAction* copyShortcut = nullptr;
-    QAction* clearShortcut = nullptr;
     QAction* find = nullptr;
     QAction* style = nullptr;
     QAction* favorite = nullptr;

@@ -33,6 +33,7 @@ public:
     QByteArray layoutState() const;
     void restoreLayout(const QByteArray& state, bool visible, int defaultWidth);
     void setAllOpen(bool open);
+    void setReadingFocus(bool focused);
     void setDockWidths(int width);
 signals:
     void layoutEdited();
@@ -93,6 +94,8 @@ private:
     bool restoreGroups(const QByteArray& state);
     bool restoreLegacy(const QByteArray& state);
     std::array<Group, Count> m_groups{};
+    QByteArray m_layoutBeforeFocus;
+    std::array<bool, Count> m_visibleBeforeFocus{};
     std::array<QWidget*, Count> m_contents{};
     std::array<QAction*, Count> m_actions{};
     std::array<bool, Count> m_presented{};

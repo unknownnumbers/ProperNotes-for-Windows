@@ -6,6 +6,28 @@ Traditional Chinese (zh-TC): 此版是聚焦 Qt/PDF4QT 手寫閉環的原型, �
 
 Simplified Chinese (zh-SC): 此版是聚焦 Qt/PDF4QT 手写闭环的原型, 使用新的单 PDF 编辑格式, 尚未移植前版全部功能. 设备手感、防误触、文件兼容及异常恢复仍须验收, 编译成功不代表已经完成验收.
 
+## 0.3.34 page notes and reader settings
+
+Page notes are visible FreeText annotations with a background. The PDF includes
+their appearance and ProperNotes editing data. Notes and bold or italic text
+require v7. Files without those features continue to use the applicable earlier
+format. This build also reads v1–v6. Earlier native builds that do not recognize
+v7 protect such files against overwrite. Keep the original before editing.
+Fonts, line wrapping and appearances after editing in another reader can differ.
+
+Settings v24 adds canvas options, note styles and shortcut overrides. Keyboard
+layouts, operating system shortcuts and input methods may affect key handling.
+Device input, saved PDF round trips, external reader appearance, focus changes
+and restoration of settings still need hands-on verification.
+
+頁面便箋是帶底色的 FreeText 批註. PDF 同時保留外觀和 ProperNotes 編輯資料. 便箋、粗體或斜體文字需要 v7. 未使用這些功能的文件沿用適用的舊格式. 本版也讀取 v1–v6. 無法辨識 v7 的舊原生版會限制覆寫. 編輯前請保留原檔. 用其他閱讀器修改後, 字型、換行和外觀可能不同.
+
+設定 v24 新增畫布選項、便箋樣式和快捷鍵. 鍵盤配置、系統快捷鍵和輸入法可能影響按鍵. 裝置輸入、PDF 儲存重開、跨閱讀器外觀、焦點切換與設定還原仍待實機驗收.
+
+页面便笺是带底色的 FreeText 批注. PDF 同时保留外观和 ProperNotes 编辑数据. 便笺、粗体或斜体文字需要 v7. 未使用这些功能的文件沿用适用的旧格式. 本版也读取 v1–v6. 无法识别 v7 的旧原生版会限制覆盖. 编辑前请保留原文件. 用其他阅读器修改后, 字体、换行和外观可能不同.
+
+设置 v24 新增画布选项、便笺样式和快捷键. 键盘布局、系统快捷键和输入法可能影响按键. 设备输入、PDF 保存重开、跨阅读器外观、焦点切换与设置恢复仍待实机验收.
+
 ## Outline and paper pages
 
 Imported outline destinations that request a content bounding box (`FitB`,

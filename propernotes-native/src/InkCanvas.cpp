@@ -395,6 +395,14 @@ void InkCanvas::clearPage()
     updateExtent();
 }
 
+void InkCanvas::setTemporaryPan(bool active)
+{
+    if (m_temporaryPan == active) return;
+    m_temporaryPan = active;
+    updateCursor();
+    update();
+}
+
 void InkCanvas::setTool(Tool tool)
 {
     if (m_tool == tool) return;
@@ -466,11 +474,15 @@ void InkCanvas::setTextReviewActive(bool active)
     if (m_gesture == Gesture::TextSelection) finishActiveOperation();
 }
 
-void InkCanvas::setTextStyle(const QString& family, qreal size, const QColor& color)
+void InkCanvas::setTextStyle(const QString& family, qreal size, const QColor& color,
+                             bool bold, bool italic, const PageNoteStyle& note)
 {
     if (!family.isEmpty()) m_textFamily = family;
     if (std::isfinite(size)) m_textSizePt = std::clamp(size, 4.0, 240.0);
     if (color.isValid()) m_textColor = color;
+    m_textBold = bold;
+    m_textItalic = italic;
+    m_noteStyle = note;
 }
 
 void InkCanvas::setEditingEnabled(bool enabled)
@@ -581,7 +593,7 @@ qreal InkCanvas::effectivePressure(qreal reported, bool nativePen) const
 
 void InkCanvas::rebuildInkCache()
 {
-    if (m_background.isNull() || (m_annotations.strokes.isEmpty() && m_annotations.shapes.isEmpty() && m_annotations.textBoxes.isEmpty()
+    if (!m_options.showAnnotations || m_background.isNull() || (m_annotations.strokes.isEmpty() && m_annotations.shapes.isEmpty() && m_annotations.textBoxes.isEmpty()
         && m_annotations.textMarkups.isEmpty())) {
         m_inkCache = {};
         update();
@@ -651,7 +663,7 @@ void InkCanvas::paintEvent(QPaintEvent*)
     painter.restore();
     painter.setBrush(Qt::NoBrush);
     painter.setPen(QPen(QColor("#2674d9"), 1.3, Qt::DashLine));
-    const bool lasso = m_gesture == Gesture::Marquee && m_selectionShape == SelectionShape::Lasso;
+    const bool lasso = m_gesture == Gesture::Marquee && (m_middleLassoActive || m_selectionShape == SelectionShape::Lasso);
     if (lasso) {
         painter.setBrush(QColor(38, 116, 217, 35));
         painter.drawPath(pdfToWidget().map(lassoPath()));
@@ -916,6 +928,7 @@ void InkCanvas::beginObjectStyleEdit()
     const ShapeAnnotation* shape = nullptr;
     const ShapeAnnotation* areaShape = nullptr;
     const TextBox* text = nullptr;
+    QColor initialNoteFill;
     bool highlighter = false;
     bool normalWidth = false;
     bool minimumOpacity = false;
@@ -936,6 +949,10 @@ void InkCanvas::beginObjectStyleEdit()
             minimumOpacity = true;
         } else if constexpr (std::is_same_v<Object, TextBox>) {
             if (!text) text = &object;
+            if (object.isNote()) {
+                if (!initialNoteFill.isValid()) initialNoteFill = object.noteFill;
+                minimumOpacity = true;
+            }
         } else {
             minimumOpacity = true;
         }
@@ -1021,17 +1038,38 @@ void InkCanvas::beginObjectStyleEdit()
     QCheckBox* applyFamily = nullptr;
     QString initialFamily;
     StyleNumber fontSize;
+    QCheckBox* bold = nullptr;
+    QCheckBox* italic = nullptr;
+    QCheckBox* applyBold = nullptr;
+    QCheckBox* applyItalic = nullptr;
     if (text) {
         family = new QFontComboBox(dialog);
         family->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         family->setMinimumContentsLength(18);
         family->setCurrentFont(QFont(text->fontFamily));
         initialFamily = family->currentFont().family();
-        applyFamily = addField(mixed ? QStringLiteral("字体（文字框）") : QStringLiteral("字体"), family);
+        applyFamily = addField(mixed ? QStringLiteral("字体（文字框／便笺）") : QStringLiteral("字体"), family);
         const qreal value = text->fontSizePt * userUnit;
         fontSize = numberControl(value, mixed ? 4.0 : std::min(4.0, value),
             mixed ? 240.0 : std::max(240.0, value), 1, 3, QStringLiteral(" pt"));
-        fontSize.apply = addField(mixed ? QStringLiteral("字号（文字框）") : QStringLiteral("字号"), fontSize.input);
+        fontSize.apply = addField(mixed ? QStringLiteral("字号（文字框／便笺）") : QStringLiteral("字号"), fontSize.input);
+        bold = new QCheckBox(QStringLiteral("启用"), dialog);
+        italic = new QCheckBox(QStringLiteral("启用"), dialog);
+        bold->setChecked(text->bold);
+        italic->setChecked(text->italic);
+        applyBold = addField(QStringLiteral("粗体"), bold);
+        applyItalic = addField(QStringLiteral("斜体"), italic);
+    }
+
+    QCheckBox* applyNoteFill = nullptr;
+    StyleNumber noteOpacity;
+    std::shared_ptr<QColor> draftNoteFill;
+    if (initialNoteFill.isValid()) {
+        const auto fill = colorControl(initialNoteFill);
+        draftNoteFill = fill.second;
+        applyNoteFill = addField(QStringLiteral("便笺底色"), fill.first);
+        noteOpacity = numberControl(initialNoteFill.alphaF() * 100, 100.0 / 255, 100, 1, 2, QStringLiteral("%"));
+        noteOpacity.apply = addField(QStringLiteral("底色不透明度"), noteOpacity.input);
     }
 
     QCheckBox* fillEnabled = nullptr;
@@ -1115,6 +1153,17 @@ void InkCanvas::beginObjectStyleEdit()
                     }
                     valid &= validShape(object);
                 } else if constexpr (std::is_same_v<Object, TextBox>) {
+                    if (bold && (!applyBold || applyBold->isChecked())) object.bold = bold->isChecked();
+                    if (italic && (!applyItalic || applyItalic->isChecked())) object.italic = italic->isChecked();
+                    if (object.isNote() && draftNoteFill) {
+                        if (applyNoteFill ? applyNoteFill->isChecked() : draftNoteFill->rgb() != initialNoteFill.rgb()) {
+                            const int alpha = object.noteFill.alpha();
+                            object.noteFill = *draftNoteFill;
+                            object.noteFill.setAlpha(alpha);
+                        }
+                        if (noteOpacity.changed())
+                            object.noteFill.setAlpha(std::clamp(qRound(noteOpacity.input->value() * 255 / 100), 1, 255));
+                    }
                     if (setFamily) object.fontFamily = selectedFamily;
                     if (setSize) object.fontSizePt = std::clamp(fontSize.input->value() / userUnit, 1.0, 1000.0);
                 }
@@ -1464,6 +1513,29 @@ void InkCanvas::pointerPress(const QPointF& position, const QPointF& global, qre
     m_source = source;
     m_tailEraser = tailEraser;
     m_previousPanGlobal = global;
+    m_middleButtonDown = source == Source::Mouse && forcePan;
+    if (m_temporaryPan) {
+        m_gesture = Gesture::Pan;
+        m_linkPressGlobal.reset();
+        updateCursor();
+        updateSelectionActions();
+        return;
+    }
+    if (m_middleButtonDown && m_options.middleLasso && m_editingEnabled && insidePaper(position)) {
+        // Do not switch tools until the gesture succeeds. A cancelled
+        // temporary lasso leaves the original tool and selection untouched.
+        setFocus(Qt::MouseFocusReason);
+        m_beforeGesture = m_annotations;
+        m_selectionBeforeGesture = m_selection;
+        m_middleLassoActive = true;
+        m_extendLasso = modifiers.testFlag(Qt::ShiftModifier);
+        m_gestureStart = m_gestureEnd = clampedPdfPoint(position);
+        m_lassoPoints = {m_gestureStart};
+        m_gesture = Gesture::Marquee;
+        updateSelectionActions();
+        update();
+        return;
+    }
     const bool followsTool = source == Source::Pen || m_touchAndMouseAnnotate;
     const bool extendLasso = m_tool == Tool::Select && m_selectionShape == SelectionShape::Lasso &&
         modifiers.testFlag(Qt::ShiftModifier);
@@ -1509,6 +1581,8 @@ void InkCanvas::pointerPress(const QPointF& position, const QPointF& global, qre
         const bool highlighting = m_tool == Tool::Highlighter;
         m_inkPressureEnabled = !highlighting && m_pressureEnabled;
         m_inkSensitivity = m_pressureSensitivity;
+        m_strokeSmoothing = m_options.inkSmoothing;
+        m_immediateStroke = m_options.immediateInk;
         m_pendingStroke = {};
         if (highlighting) {
             m_pendingStroke.kind = InkStrokeKind::Highlighter;
@@ -1548,7 +1622,7 @@ void InkCanvas::pointerPress(const QPointF& position, const QPointF& global, qre
             if (lasso) m_lassoPoints.append(m_gestureStart);
             else clearSelection();
         }
-    } else if (m_tool == Tool::TextBox) {
+    } else if (m_tool == Tool::TextBox || m_tool == Tool::Note) {
         const QUuid hit = textAt(m_gestureStart);
         if (!hit.isNull()) {
             resetGesture();
@@ -1609,9 +1683,16 @@ void InkCanvas::addPoint(const QPointF& position, qreal pressure)
     if (m_pendingStroke.points.size() >= MaximumStrokePoints) return;
     const qreal samplePressure = m_pendingStroke.kind == InkStrokeKind::Highlighter
         ? qreal(0.6) : std::clamp(pressure, qreal(0), qreal(1));
-    const InkPoint point{clampedPdfPoint(position), samplePressure};
+    m_lastMeasuredPoint = {clampedPdfPoint(position), samplePressure};
+    InkPoint point = m_lastMeasuredPoint;
     if (!m_pendingStroke.points.isEmpty()) {
         const auto& previous = m_pendingStroke.points.back();
+        // Causal low-pass filter in page coordinates. Leave measured
+        // pressure untouched and restore the measured endpoint at commit.
+        if (m_strokeSmoothing > 0) {
+            const qreal weight = 1.0 - 0.82 * m_strokeSmoothing / 100.0;
+            point.position = previous.position + (point.position - previous.position) * weight;
+        }
         if (QLineF(previous.position, point.position).length() < 0.20 / m_pageUserUnit &&
             std::abs(previous.pressure - point.pressure) < 0.025) return;
     }
@@ -1731,12 +1812,13 @@ void InkCanvas::pointerMove(const QPointF& position, const QPointF& global, qrea
         rebuildInkCache();
     } else if (m_gesture == Gesture::Marquee || m_gesture == Gesture::TextFrame) {
         m_gestureEnd = clampedPdfPoint(position);
-        if (m_gesture == Gesture::Marquee && m_selectionShape == SelectionShape::Lasso &&
+        if (m_gesture == Gesture::Marquee && (m_middleLassoActive || m_selectionShape == SelectionShape::Lasso) &&
             m_lassoPoints.size() <= MaximumLassoPoints &&
             QLineF(m_lassoPoints.back(), m_gestureEnd).length() >= 2 / (m_zoom * m_pageUserUnit))
             m_lassoPoints.append(m_gestureEnd);
     }
-    update();
+    if (m_gesture == Gesture::Ink && m_immediateStroke) repaint();
+    else update();
 }
 
 void InkCanvas::eraseBetween(const QPointF& from, const QPointF& to)
@@ -1793,6 +1875,8 @@ void InkCanvas::resetGesture()
     m_tailEraser = false;
     m_resizeCorner = -1;
     m_extendLasso = false;
+    m_middleLassoActive = false;
+    m_middleButtonDown = false;
     m_lassoPoints.clear();
     m_pendingStroke = {};
     m_pendingShape.reset();
@@ -1910,8 +1994,16 @@ void InkCanvas::finishActiveOperation(FinishReason finishReason)
     const bool completed = finishReason == FinishReason::NormalRelease && !m_tailEraser;
     const bool highlighting = gesture == Gesture::Ink && m_pendingStroke.kind == InkStrokeKind::Highlighter;
     const QRectF frame = QRectF(m_gestureStart, m_gestureEnd).normalized();
-    if (gesture == Gesture::Ink && !m_pendingStroke.points.isEmpty()) m_annotations.strokes.append(m_pendingStroke);
+    if (gesture == Gesture::Ink && !m_pendingStroke.points.isEmpty()) {
+        auto& points = m_pendingStroke.points;
+        if (m_strokeSmoothing > 0 && points.back().position != m_lastMeasuredPoint.position) {
+            if (points.size() < MaximumStrokePoints) points.append(m_lastMeasuredPoint);
+            else points.back() = m_lastMeasuredPoint;
+        }
+        m_annotations.strokes.append(m_pendingStroke);
+    }
     bool shapeCreated = false;
+    bool activateSelection = false;
     if (gesture == Gesture::Shape && completed && m_pendingShape) {
         const QLineF drag(widgetPointForPdf(m_pendingShape->start), widgetPointForPdf(m_pendingShape->end));
         if (drag.length() >= 3) {
@@ -1924,13 +2016,18 @@ void InkCanvas::finishActiveOperation(FinishReason finishReason)
         const qreal slop = 3 / (m_zoom * m_pageUserUnit);
         const QRectF tapArea(m_gestureStart - QPointF(slop, slop), QSizeF(slop * 2, slop * 2));
         std::optional<QSet<QUuid>> selected;
-        if (m_selectionShape == SelectionShape::Rectangle) {
+        if (!m_middleLassoActive && m_selectionShape == SelectionShape::Rectangle) {
             selected = objectsIn(frame.isEmpty() ? tapArea : frame);
         } else if (m_lassoPoints.size() <= MaximumLassoPoints) {
             const auto region = lassoPath();
             const auto extent = region.boundingRect();
-            if (extent.width() < slop && extent.height() < slop) selected = objectsIn(tapArea);
-            else if (extent.width() >= slop && extent.height() >= slop) selected = objectsInLasso(region);
+            if (m_middleLassoActive && (extent.width() < slop || extent.height() < slop))
+                selected = m_selectionBeforeGesture;
+            else if (extent.width() < slop && extent.height() < slop) selected = objectsIn(tapArea);
+            else if (extent.width() >= slop && extent.height() >= slop) {
+                selected = objectsInLasso(region);
+                activateSelection = m_middleLassoActive && selected.has_value();
+            }
             else selected = m_selectionBeforeGesture;
         }
         if (!selected) {
@@ -1947,6 +2044,7 @@ void InkCanvas::finishActiveOperation(FinishReason finishReason)
         }
     }
     resetGesture();
+    if (activateSelection) Q_EMIT middleLassoCompleted();
     if (gesture == Gesture::TextFrame && finishReason == FinishReason::NormalRelease &&
         frame.width() >= 8 / m_pageUserUnit && frame.height() >= 8 / m_pageUserUnit) {
         beginTextEdit({}, frame);
@@ -2020,14 +2118,18 @@ void InkCanvas::beginTextEdit(const QUuid& id, const QRectF& newRect)
             if (item.id == id) { text = item; found = true; break; }
         if (!found) return;
         if (text.locked) {
-            Q_EMIT activity(QStringLiteral("文字框已锁定，解锁后可编辑。"));
+            Q_EMIT activity(QStringLiteral("批注已锁定，解锁后可编辑。"));
             return;
         }
     } else {
         text.rect = newRect;
-        text.fontFamily = m_textFamily;
-        text.fontSizePt = m_textSizePt / m_pageUserUnit;
-        text.color = m_textColor;
+        const bool note = m_tool == Tool::Note;
+        text.fontFamily = note ? m_noteStyle.family : m_textFamily;
+        text.fontSizePt = (note ? m_noteStyle.sizePt : m_textSizePt) / m_pageUserUnit;
+        text.color = note ? m_noteStyle.foreground : m_textColor;
+        text.bold = note ? m_noteStyle.bold : m_textBold;
+        text.italic = note ? m_noteStyle.italic : m_textItalic;
+        if (note) text.noteFill = m_noteStyle.background;
     }
     m_beforeTextEdit = m_annotations;
     m_editTextId = existing ? id : QUuid();
@@ -2040,11 +2142,13 @@ void InkCanvas::beginTextEdit(const QUuid& id, const QRectF& newRect)
     m_editor->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     m_editor->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_editor->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    m_editor->setStyleSheet(QStringLiteral("QPlainTextEdit{background:white;color:%1;border:1px solid #2674d9;padding:0;}").arg(text.color.name()));
-    QFont font(text.fontFamily);
-    font.setPixelSize(std::max(1, qRound(text.fontSizePt * m_pageUserUnit * m_zoom)));
-    m_editor->setFont(font);
-    m_editor->document()->setDocumentMargin(0);
+    m_editor->setStyleSheet(QStringLiteral("QPlainTextEdit{background:%1;color:%2;border:1px solid #2674d9;padding:0;}")
+        .arg(text.isNote() ? text.noteFill.name() : QStringLiteral("white"), text.color.name()));
+    m_editor->setAccessibleName(text.isNote() ? QStringLiteral("编辑便笺") : QStringLiteral("编辑文字框"));
+    m_editor->setProperty("noteFill", QVariant::fromValue(text.noteFill));
+    m_editor->setProperty("textPadding", text.padding());
+    m_editor->setProperty("textBold", text.bold);
+    m_editor->setProperty("textItalic", text.italic);
     m_editor->installEventFilter(this);
     m_editor->setProperty("newTextId", QVariant::fromValue(text.id));
     m_editor->setProperty("textFamily", text.fontFamily);
@@ -2092,7 +2196,10 @@ void InkCanvas::positionEditor()
     m_editor->setGeometry(mapped.toAlignedRect());
     QFont font(m_editor->property("textFamily").toString());
     font.setPixelSize(std::max(1, qRound(m_editor->property("textSizePt").toDouble() * m_pageUserUnit * m_zoom)));
+    if (m_editor->property("textBold").toBool()) font.setBold(true);
+    if (m_editor->property("textItalic").toBool()) font.setItalic(true);
     m_editor->setFont(font);
+    m_editor->document()->setDocumentMargin(m_editor->property("textPadding").toDouble() * m_pageUserUnit * m_zoom);
     m_editor->setTabStopDistance(QFontMetricsF(font).horizontalAdvance(QChar(' ')) * 8);
 }
 
@@ -2104,6 +2211,8 @@ void InkCanvas::finishTextEdit(bool cancel)
     if (cancel) QGuiApplication::inputMethod()->reset();
     else QGuiApplication::inputMethod()->commit();
     const QString plain = editor->toPlainText();
+    const QColor noteFill = editor->property("noteFill").value<QColor>();
+    const bool note = noteFill.isValid();
     const bool existing = !m_editTextId.isNull();
     const auto before = m_beforeTextEdit;
     QUuid focusId = m_editTextId;
@@ -2124,6 +2233,9 @@ void InkCanvas::finishTextEdit(bool cancel)
             text.fontFamily = editor->property("textFamily").toString();
             text.fontSizePt = editor->property("textSizePt").toDouble();
             text.color = editor->property("textColor").value<QColor>();
+            text.noteFill = noteFill;
+            text.bold = editor->property("textBold").toBool();
+            text.italic = editor->property("textItalic").toBool();
             focusId = text.id;
             m_annotations.textBoxes.append(std::move(text));
         }
@@ -2139,9 +2251,12 @@ void InkCanvas::finishTextEdit(bool cancel)
     rebuildInkCache();
     Q_EMIT textEditingChanged(false);
     if (!cancel && (existing || !empty)) {
-        commit(before, existing ? QStringLiteral("text-edit") : QStringLiteral("text-create"), focusId,
-               !existing, Tool::TextBox);
-        if (existing && empty) Q_EMIT activity(QStringLiteral("空文字框已移除，可撤销。"));
+        const QString reason = note
+            ? (existing ? QStringLiteral("note-edit") : QStringLiteral("note-create"))
+            : (existing ? QStringLiteral("text-edit") : QStringLiteral("text-create"));
+        commit(before, reason, focusId, !existing, note ? Tool::Note : Tool::TextBox);
+        if (existing && empty) Q_EMIT activity(note ? QStringLiteral("空便笺已移除，可撤销。")
+                                                  : QStringLiteral("空文字框已移除，可撤销。"));
     } else
         Q_EMIT operationFinished();
 }
@@ -2150,6 +2265,8 @@ void InkCanvas::updateCursor()
 {
     if (m_gesture == Gesture::Pan)
         setCursor(Qt::ClosedHandCursor);
+    else if (m_temporaryPan)
+        setCursor(Qt::OpenHandCursor);
     else if (m_gesture == Gesture::ScaleSelection || m_gesture == Gesture::RotateSelection)
         setCursor(Qt::SizeAllCursor);
     else if (m_tool == Tool::TextSelect && !m_hoverEraser)
@@ -2217,15 +2334,15 @@ void InkCanvas::mouseReleaseEvent(QMouseEvent* event)
 {
     event->accept();
     if (!m_tabletActive && !m_touchActive && event->source() == Qt::MouseEventNotSynthesized &&
-        m_source == Source::Mouse && (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton))
+        m_source == Source::Mouse && event->button() == (m_middleButtonDown ? Qt::MiddleButton : Qt::LeftButton))
         pointerRelease(event->position(), event->globalPosition(), 0.6, event->modifiers());
 }
 
 void InkCanvas::mouseDoubleClickEvent(QMouseEvent* event)
 {
-    if (event->button() == Qt::LeftButton && m_touchAndMouseAnnotate && m_editingEnabled &&
+    if (!m_temporaryPan && event->button() == Qt::LeftButton && m_touchAndMouseAnnotate && m_editingEnabled &&
         !m_tabletActive && !m_touchActive && event->source() == Qt::MouseEventNotSynthesized &&
-        (m_tool == Tool::Select || m_tool == Tool::TextBox)) {
+        (m_tool == Tool::Select || m_tool == Tool::TextBox || m_tool == Tool::Note)) {
         finishActiveOperation();
         const auto id = textAt(pdfPointAt(event->position()));
         if (!id.isNull()) { beginTextEdit(id); event->accept(); return; }
@@ -2261,10 +2378,9 @@ void InkCanvas::wheelEvent(QWheelEvent* event)
         event->accept();
         return;
     }
-    if (event->modifiers().testFlag(Qt::ControlModifier) && event->angleDelta().y() != 0) {
-        Q_EMIT zoomRequested(std::pow(1.15, qreal(event->angleDelta().y()) / 120.0), event->position());
-        event->accept();
-    } else event->ignore();
+    // Let the owning viewport handle both the paper and the space between
+    // pages with the same wheel settings, scale factor and anchor.
+    event->ignore();
 }
 
 bool InkCanvas::event(QEvent* event)
@@ -2381,10 +2497,7 @@ bool InkCanvas::eventFilter(QObject* watched, QEvent* event)
     if (inEditor && event->type() == QEvent::Wheel) {
         auto* wheel = static_cast<QWheelEvent*>(event);
         if (wheel->modifiers().testFlag(Qt::ControlModifier)) {
-            const QPointF anchor = mapFromGlobal(wheel->globalPosition());
-            const qreal delta = wheel->angleDelta().y() != 0 ? wheel->angleDelta().y() : wheel->pixelDelta().y();
-            finishTextEdit(false);
-            Q_EMIT zoomRequested(std::pow(1.0015, delta), anchor);
+            // Do not change the document scale or the editor's font while typing.
             event->accept();
             return true;
         }
@@ -2427,19 +2540,6 @@ void InkCanvas::keyPressEvent(QKeyEvent* event)
     if (event->key() == Qt::Key_Shift && m_gesture == Gesture::Shape) {
         updateShapeDraft(m_hoverPosition, event->modifiers() | Qt::ShiftModifier);
         update();
-        event->accept();
-        return;
-    }
-    if (event->key() == Qt::Key_Escape) {
-        if (hasActiveGesture()) cancelActiveOperation();
-        else if (m_tool == Tool::TextSelect) Q_EMIT textSelectionStarted();
-        else clearSelection();
-        event->accept();
-        return;
-    }
-    if ((event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) &&
-        m_tool == Tool::Select && m_editingEnabled && !m_selection.isEmpty() && !hasActiveGesture()) {
-        deleteSelection();
         event->accept();
         return;
     }

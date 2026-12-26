@@ -23,6 +23,7 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -61,19 +62,39 @@ void MainWindow::buildReaderChrome()
     m_navigationHost->setCentralWidget(readingHost);
     m_favoritesBar->setDockHosts(m_view->viewport(),leftDock,rightDock,topDock,bottomDock);
     auto* edit = menuBar()->addMenu(QStringLiteral("编辑"));
+    edit->addActions({m_textAction, m_noteAction});
+    edit->addSeparator();
     edit->addAction(m_undoAction); edit->addAction(m_redoAction); edit->addSeparator();
     auto* selectionMode = edit->addMenu(QStringLiteral("批注选择方式"));
     selectionMode->addAction(m_rectangleSelectAction);
     selectionMode->addAction(m_lassoSelectAction);
+    m_selectAllAction = edit->addAction(QStringLiteral("全选当前页批注"));
+    addAction(m_selectAllAction);
+    connect(m_selectAllAction, &QAction::triggered, this, &MainWindow::selectAllPageObjects);
     edit->addAction(m_cutObjectsAction); edit->addAction(m_copyObjectsAction); edit->addAction(m_pasteObjectsAction);
+    edit->addActions({m_deleteSelectionAction, m_deselectAction});
     edit->addSeparator(); edit->addAction(m_review->select); edit->addAction(m_review->copy); edit->addAction(m_review->find);
     addAction(m_review->find);
     auto* view = menuBar()->addMenu(QStringLiteral("阅读"));
     view->addAction(m_backAction); view->addAction(m_forwardAction); view->addSeparator();
     view->addAction(m_previousAction); view->addAction(m_nextAction); view->addAction(m_overviewAction);
     auto* viewMenu = new QMenu(this);
+    const auto toggle = [this](const QString& label, bool CanvasPreferences::* option) {
+        auto* action = new QAction(label, this);
+        action->setCheckable(true);
+        connect(action, &QAction::triggered, this, [this, option](bool checked) {
+            auto values = m_preferences;
+            values.canvas.*option = checked;
+            persistPreferences(values);
+        });
+        return action;
+    };
+    m_zoomLockAction = toggle(QStringLiteral("锁定缩放"), &CanvasPreferences::zoomLocked);
+    m_showAnnotationsAction = toggle(QStringLiteral("显示批注"), &CanvasPreferences::showAnnotations);
     for (auto* menu : {view, viewMenu}) {
         menu->addSeparator(); menu->addAction(m_fitAction); menu->addAction(m_fitPageAction); menu->addAction(m_fitHeightAction);
+        menu->addAction(m_zoomLockAction);
+        menu->addAction(m_showAnnotationsAction);
     }
     auto* layouts = new QActionGroup(this);
     for (int i = 0; i < m_layout->count(); ++i) {
@@ -158,7 +179,7 @@ void MainWindow::buildReaderChrome()
     m_palettePinAction->setCheckable(true); railButton(m_palettePinAction);
     connect(m_palettePinAction,&QAction::triggered,this,[this](bool on){m_favoritesBar->setPinned(on);});
     m_fullScreenAction = new QAction(QStringLiteral("全屏／恢复"),this); m_fullScreenAction->setCheckable(true);
-    m_fullScreenAction->setShortcut(QKeySequence(Qt::Key_F11)); addAction(m_fullScreenAction); railButton(m_fullScreenAction);
+    addAction(m_fullScreenAction); railButton(m_fullScreenAction);
     connect(m_fullScreenAction,&QAction::triggered,this,[this](bool on){
         if(on){setProperty("readerWasMaximized",isMaximized());showFullScreen();}
         else if(property("readerWasMaximized").toBool())showMaximized();
@@ -168,6 +189,21 @@ void MainWindow::buildReaderChrome()
     railButton(m_settingsAction);
     auto* settings = menuBar()->addMenu(QStringLiteral("设置")); settings->addAction(m_settingsAction); settings->addAction(m_backupsAction);
     view->addSeparator();view->addAction(m_fullScreenAction);view->addAction(m_followAction);
+    m_focusReadingAction = new QAction(QStringLiteral("专注阅读"), this);
+    m_focusReadingAction->setCheckable(true);
+    view->addAction(m_focusReadingAction);
+    viewMenu->addAction(m_focusReadingAction);
+    addAction(m_focusReadingAction);
+    connect(m_focusReadingAction, &QAction::toggled, this, [this, rail](bool focused) {
+        m_view->finishGesture();
+        m_navigationHost->setReadingFocus(focused);
+        m_favoritesBar->setReadingFocus(focused);
+        rail->setVisible(!focused);
+        m_tabsBar->setVisible(!focused);
+        m_view->setFocus(Qt::OtherFocusReason);
+        updateUi();
+        if (focused) statusBar()->showMessage(QStringLiteral("专注阅读中. 在阅读菜单取消专注阅读可恢复原布局."), 4500);
+    });
     auto* layout = static_cast<QVBoxLayout*>(centralWidget()->layout());
     const int index = layout->indexOf(m_navigationHost); layout->removeWidget(m_navigationHost);
     auto* reader = new QWidget;

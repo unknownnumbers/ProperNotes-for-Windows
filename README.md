@@ -10,9 +10,21 @@ Developed through human and AI collaboration. Some AI-assisted code and text may
 
 0.3.34 lets you right-click a bookmark in Outline and change its target page. Enter a page number or use the current page. Undo, redo and saving preserve the bookmark title and its place in the tree.
 
+Use Edit to add a page note or select all annotations on the current page. Filter the annotation list by lock status. The favorites bar can collapse to an edge button. Focus reading (F9) and full screen (F11) are independent.
+
+Reading settings cover wheel and middle-button actions, zoom anchoring, zoom lock and annotation visibility. Pen settings add smoothing and a choice of preview response for new strokes. Settings also lets you assign up to three shortcuts to each of 57 commands, check conflicts and restore defaults. Page notes and bold or italic text use native edit data v7. Keep an original copy if you also edit with older builds.
+
 0.3.34 可在目錄中右鍵點選書籤, 輸入新的目標頁碼或使用目前頁面. 標題和層級保持不變, 可復原、重做並儲存至 PDF.
 
+可在「編輯」新增頁面便箋或全選目前頁的批註, 在批註清單依鎖定狀態篩選. 收藏工具列可摺疊為頁邊按鈕. 專注閱讀 (F9) 與全螢幕 (F11) 可分開切換.
+
+閱讀設定可選滾輪與中鍵操作、縮放中心、鎖定縮放和顯示批註. 筆的設定新增平滑度和書寫預覽方式, 只影響新筆跡. 57 項操作各可設定最多 3 個快捷鍵, 可查看衝突和還原預設值. 便箋、粗體或斜體文字使用原生編輯資料 v7. 若仍需用舊版編輯, 請先保留原檔.
+
 0.3.34 可在目录中右键点击书签, 输入新的目标页码或使用当前页. 标题和层级保持不变, 可撤销、重做并保存到 PDF.
+
+可在「编辑」新增页面便笺或全选当前页批注, 在批注列表按锁定状态筛选. 收藏工具栏可折叠为页边按钮. 专注阅读 (F9) 与全屏 (F11) 可分开切换.
+
+阅读设置可选滚轮与中键操作、缩放中心、锁定缩放和显示批注. 笔的设置新增平滑度和书写预览方式, 只影响新笔迹. 57 项操作各可设置最多 3 个快捷键, 可查看冲突和恢复默认. 便笺、粗体或斜体文字使用原生编辑数据 v7. 若仍需用旧版编辑, 请先保留原文件.
 
 0.3.33 closes floating panels when their reader exits. Tap an embedded PDF link to open a web address or jump within the document, copy the address or label, or edit its target. Target changes support undo, redo and saving.
 

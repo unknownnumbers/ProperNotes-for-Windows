@@ -24,7 +24,7 @@ namespace {
 constexpr qint64 MaximumSettingsBytes = 256 * 1024;
 constexpr int MaximumRoots = 32;
 constexpr int FullProfileSchemaVersion = 18;
-constexpr int SettingsSchemaVersion = 23;
+constexpr int SettingsSchemaVersion = 24;
 constexpr qsizetype MaximumNavigationLayoutBytes = 16 * 1024;
 constexpr int MaximumSeedSources = 64;
 
@@ -97,6 +97,36 @@ QString settingsPath(const QString& directory)
     return QDir(directory).filePath(QStringLiteral("propernotes-native-settings.json"));
 }
 
+QJsonObject canvasJson(const CanvasPreferences& options)
+{
+    return {{"wheelZoom", options.wheelZoom}, {"ctrlInverts", options.ctrlInverts},
+            {"zoomAtPointer", options.zoomAtPointer}, {"middleLasso", options.middleLasso},
+            {"zoomLocked", options.zoomLocked}, {"showAnnotations", options.showAnnotations},
+            {"inkSmoothing", options.inkSmoothing}, {"immediateInk", options.immediateInk}};
+}
+
+bool readCanvas(const QJsonValue& value, CanvasPreferences& options)
+{
+    if (!value.isObject()) return false;
+    const auto object = value.toObject();
+    const auto keys = canvasJson({}).keys();
+    if (!exactKeys(object, keys)) return false;
+    for (const auto& key : keys) {
+        if (key == QStringLiteral("inkSmoothing")) {
+            if (!integer(object.value(key), 0, 100)) return false;
+        } else if (!object.value(key).isBool()) return false;
+    }
+    options.wheelZoom = object.value("wheelZoom").toBool();
+    options.ctrlInverts = object.value("ctrlInverts").toBool();
+    options.zoomAtPointer = object.value("zoomAtPointer").toBool();
+    options.middleLasso = object.value("middleLasso").toBool();
+    options.zoomLocked = object.value("zoomLocked").toBool();
+    options.showAnnotations = object.value("showAnnotations").toBool();
+    options.inkSmoothing = object.value("inkSmoothing").toInt();
+    options.immediateInk = object.value("immediateInk").toBool();
+    return true;
+}
+
 QJsonObject generalPreferencesJson(const AppPreferenceValues& values)
 {
     QJsonArray directories;
@@ -127,6 +157,8 @@ QJsonObject generalPreferencesJson(const AppPreferenceValues& values)
             {QStringLiteral("editHistoryLimit"), values.editHistoryLimit},
             {QStringLiteral("viewHistoryLimit"), values.viewHistoryLimit},
             {QStringLiteral("bookmarkZoom"), bookmarkZoom},
+            {QStringLiteral("canvas"), canvasJson(values.canvas)},
+            {QStringLiteral("shortcuts"), shortcutsJson(values.shortcuts)},
             {QStringLiteral("controlsHideDelay"), controlsHideDelay}};
 }
 
@@ -197,6 +229,10 @@ QString AppPreferences::normalizeDirectory(const QString& selected) const
 bool AppPreferences::validate(const AppPreferenceValues& value, QString* error)
 {
     if (!validFavoriteTools(value.favorites, error)) return false;
+    const auto shortcutError = shortcutProblem(value.shortcuts);
+    if (!shortcutError.isEmpty()) return fail(error, shortcutError);
+    if (value.canvas.inkSmoothing < 0 || value.canvas.inkSmoothing > 100)
+        return fail(error, QStringLiteral("笔迹平滑度必须在 0 到 100 之间."));
     if (!validFavoritesBarPreferences(value.favoritesBar))
         return fail(error, QStringLiteral("工具收藏栏位置或布局无效，原设置保留。"));
     if (!validToolPreferences(value.tools))
@@ -306,6 +342,7 @@ bool AppPreferences::parseValues(const QByteArray& bytes, AppPreferenceValues& v
     QStringList rootKeys{QStringLiteral("schemaVersion"), QStringLiteral("theme"), QStringLiteral("sidebarVisible"), QStringLiteral("sidebarWidth"),
                         QStringLiteral("penColor"), QStringLiteral("penWidthPt"), QStringLiteral("backup")};
     const int schemaVersion = root.value(QStringLiteral("schemaVersion")).toInt();
+    if (schemaVersion >= 24) rootKeys << QStringLiteral("canvas") << QStringLiteral("shortcuts");
     if (schemaVersion >= 21) rootKeys.append(QStringLiteral("bookmarkZoom"));
     if (schemaVersion >= 20) rootKeys.append(QStringLiteral("navigationLayout"));
     if (schemaVersion >= 2) rootKeys.append(QStringLiteral("tools"));
@@ -332,6 +369,10 @@ bool AppPreferences::parseValues(const QByteArray& bytes, AppPreferenceValues& v
         !backup.value(QStringLiteral("directory")).isString() || !backup.value(QStringLiteral("knownDirectories")).isArray())
         return fail(error, QStringLiteral("设置字段类型或范围无效；未覆盖原文件。"));
     AppPreferenceValues candidate;
+    if (schemaVersion >= 24 && !readCanvas(root.value("canvas"), candidate.canvas))
+        return fail(error, QStringLiteral("画布导航或书写设置无效, 原设置文件保留."));
+    if (schemaVersion >= 24 && !readShortcuts(root.value("shortcuts"), candidate.shortcuts))
+        return fail(error, QStringLiteral("快捷键设置无效或存在冲突，原设置文件保留。"));
     if (schemaVersion >= 21) {
         const auto zoom = root.value(QStringLiteral("bookmarkZoom")).toObject();
         const auto useDefault = zoom.value(QStringLiteral("useDefault"));

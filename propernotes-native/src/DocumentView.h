@@ -67,6 +67,8 @@ public:
     void deliverRenderFailure(int page, quint64 requestId, const QString& error);
 
     void setTool(InkCanvas::Tool tool);
+    void setTemporaryPan(bool active);
+    void setCanvasPreferences(const CanvasPreferences& options);
     void setSelectionShape(InkCanvas::SelectionShape shape);
     void setPenColor(const QColor& color);
     void setPenWidth(qreal width);
@@ -80,7 +82,8 @@ public:
     void setEditTextMarkups(bool enabled);
     void setInputFollowsTool(bool enabled);
     void setTextReviewActive(bool active);
-    void setTextStyle(const QString& family, qreal size, const QColor& color);
+    void setTextStyle(const QString& family, qreal size, const QColor& color,
+                      bool bold, bool italic, const PageNoteStyle& note);
     void setDarkTheme(bool dark);
     void setEditingEnabled(bool enabled);
     void finishGesture();
@@ -89,10 +92,12 @@ public:
     bool isTextEditing() const;
     void clearSelection();
     bool hasSelectedObjects() const;
+    bool canDeleteSelection() const;
+    void deleteSelection();
     bool hasCuttableObjects() const;
     ObjectSelection selectedObjects() const;
     QPointF visiblePageCenterPdf(int page) const;
-    void selectPageObjects(int page, const QSet<QUuid>& ids);
+    void selectPageObjects(int page, const QSet<QUuid>& ids, bool includeTextMarkups = false);
     void locateAnnotation(int page, const QUuid& id);
     void deliverTextPage(int page, const std::shared_ptr<const PdfTextPage>& text);
     std::shared_ptr<const PdfTextPage> cachedTextPage(int page) const;
@@ -113,6 +118,7 @@ signals:
                               const propernotes::PageAnnotations& after, const QString& reason, const QUuid& focusId);
     void normalToolCompleted(propernotes::InkCanvas::Tool tool, const QString& reason);
     void selectionChanged();
+    void middleLassoCompleted();
     void objectCutRequested();
     void objectCopyRequested();
     void textEditingChanged(bool editing);
@@ -139,7 +145,7 @@ private:
     void planRasterScales();
     void requestNext();
     void applyImage(int page);
-    int objectSelectionPage() const;
+    int objectSelectionPage(bool forDelete = false) const;
     void applyPendingObjectSelection(int page);
     void clearPendingObjectSelection();
     void configureCanvas(InkCanvas* canvas);
@@ -194,11 +200,13 @@ private:
     qreal m_horizontalUnit = 1;
     qreal m_verticalUnit = 1;
     qreal m_shiftWheelRemainder = 0;
+    CanvasPreferences m_options;
     qreal m_zoom = 1;
     int m_currentPage = -1;
     LayoutMode m_layout = LayoutMode::SingleContinuous;
     ZoomMode m_zoomMode = ZoomMode::FitWidth;
     InkCanvas::Tool m_tool = InkCanvas::Tool::Pen;
+    bool m_temporaryPan = false;
     InkCanvas::SelectionShape m_selectionShape = InkCanvas::SelectionShape::Rectangle;
     InkCanvas::EraseMode m_eraserMode = InkCanvas::EraseMode::WholeStroke;
     QColor m_penColor = QColor("#202833");
@@ -213,6 +221,9 @@ private:
     QString m_textFamily = QStringLiteral("Segoe UI");
     qreal m_textSize = 12;
     QColor m_textColor = QColor("#202833");
+    bool m_textBold = false;
+    bool m_textItalic = false;
+    PageNoteStyle m_noteStyle;
     bool m_inputFollowsTool = false;
     bool m_textReviewActive = false;
     bool m_editTextMarkups = true;

@@ -24,7 +24,7 @@ namespace propernotes {
 void MainWindow::requestLinkMenu(int page, const QPointF& pdfPoint, const QPoint& globalPos)
 {
     const auto request = ++m_linkRequest;
-    if (!m_workerContext || page < 0 || page >= m_pageCount || m_fileBusy || m_closingAll) return;
+    if (!m_workerContext || !m_preferences.canvas.showAnnotations || page < 0 || page >= m_pageCount || m_fileBusy || m_closingAll) return;
     const auto session = m_session;
     const auto generation = m_documentGeneration;
     const auto revision = m_structureRevision;

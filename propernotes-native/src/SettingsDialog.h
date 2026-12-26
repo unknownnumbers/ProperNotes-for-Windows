@@ -20,6 +20,7 @@ class QTabWidget;
 class QStackedWidget;
 
 namespace propernotes {
+class ShortcutEditor;
 
 class SettingsDialog final : public QDialog
 {
@@ -68,11 +69,20 @@ private:
     QDoubleSpinBox* m_editHistoryHideDelay = nullptr;
     QDoubleSpinBox* m_zoomHideDelay = nullptr;
     QCheckBox* m_favoritesVisible = nullptr;
+    QCheckBox* m_favoritesCollapsed = nullptr;
     QCheckBox* m_favoritesPinned = nullptr;
     QComboBox* m_favoritesOrientation = nullptr;
     QSpinBox* m_verticalBarWidth = nullptr;
     QSpinBox* m_horizontalBarHeight = nullptr;
     QComboBox* m_layoutMode = nullptr;
+    QComboBox* m_wheelMode = nullptr;
+    QCheckBox* m_ctrlInverts = nullptr;
+    QComboBox* m_zoomAnchor = nullptr;
+    QComboBox* m_middleMode = nullptr;
+    QCheckBox* m_zoomLocked = nullptr;
+    QCheckBox* m_showAnnotations = nullptr;
+    QSpinBox* m_inkSmoothing = nullptr;
+    QComboBox* m_inkResponse = nullptr;
     QComboBox* m_defaultPaperStyle = nullptr;
     QComboBox* m_bookmarkZoomPolicy = nullptr;
     QComboBox* m_bookmarkZoomMode = nullptr;
@@ -106,6 +116,7 @@ private:
     QPushButton* m_restore = nullptr;
     QPushButton* m_reload = nullptr;
     QDialogButtonBox* m_buttons = nullptr;
+    ShortcutEditor* m_shortcuts = nullptr;
     QTabWidget* m_tabs = nullptr;
     QListWidget* m_categories = nullptr;
     QStackedWidget* m_pages = nullptr;

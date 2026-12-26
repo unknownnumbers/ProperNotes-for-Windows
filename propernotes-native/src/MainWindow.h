@@ -151,6 +151,7 @@ private:
     void refreshHistoryPages(const QSet<int>& pages);
     void locateHistoryAnnotation(const EditRecord& record, bool redo);
     void copySelectedObjects(bool cut);
+    void selectAllPageObjects();
     void pasteObjects();
     void updateObjectClipboardUi();
     bool objectClipboardAvailable() const;
@@ -185,6 +186,11 @@ private:
     void finishBackupOperation();
     void buildWorkspaceUi();
     void buildReaderChrome();
+    void buildReaderShortcuts();
+    void applyReaderShortcuts();
+    QMap<QString, QList<QAction*>> m_shortcutActions;
+    QMap<QAction*, QString> m_shortcutHints;
+    std::optional<ShortcutOverrides> m_appliedShortcuts;
     void refreshReaderChrome();
     void commitChromePageNumber();
     void stashActiveTab();
@@ -244,12 +250,18 @@ private:
     QAction* m_forwardAction = nullptr;
     QAction* m_overviewAction = nullptr;
     QAction* m_selectAction = nullptr;
+    QAction* m_selectAllAction = nullptr;
+    QAction* m_zoomLockAction = nullptr;
+    QAction* m_showAnnotationsAction = nullptr;
     QAction* m_rectangleSelectAction = nullptr;
     QAction* m_lassoSelectAction = nullptr;
     QAction* m_cutObjectsAction = nullptr;
     QAction* m_copyObjectsAction = nullptr;
+    QAction* m_deleteSelectionAction = nullptr;
+    QAction* m_deselectAction = nullptr;
     QAction* m_pasteObjectsAction = nullptr;
     QAction* m_textAction = nullptr;
+    QAction* m_noteAction = nullptr;
     QAction* m_followAction = nullptr;
     QAction* m_editTextMarkupsAction = nullptr;
     QAction* m_lockAction = nullptr;
@@ -287,6 +299,7 @@ private:
     ReadingControls* m_readingControls = nullptr;
     QAction* m_palettePinAction = nullptr;
     QAction* m_fullScreenAction = nullptr;
+    QAction* m_focusReadingAction = nullptr;
     QLineEdit* m_chromePageNumber = nullptr;
     QIntValidator* m_chromePageValidator = nullptr;
     bool m_chromePageDraft = false;

@@ -24,6 +24,7 @@ public:
     void updatePageAnnotations(int page, const PageAnnotations& annotations);
     void setCurrentPage(int page);
     void setPanelPresented(bool presented);
+    void setAnnotationsVisible(bool visible);
     void clearDocument();
     QSize minimumSizeHint() const override;
 
@@ -35,7 +36,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
-    enum class Kind { Pen, Highlighter, TextBox, Highlight, Underline, Squiggly, StrikeOut,
+    enum class Kind { Pen, Highlighter, TextBox, Note, Highlight, Underline, Squiggly, StrikeOut,
                       Line, Arrow, Rectangle, Ellipse };
     struct Entry {
         int page = -1;
@@ -62,6 +63,8 @@ private:
     QWidget* m_paging = nullptr;
     QToolButton* m_compactMenu = nullptr;
     QComboBox* m_kind = nullptr;
+    QComboBox* m_lockFilter = nullptr;
+    bool m_annotationsVisible = true;
     QListWidget* m_list = nullptr;
     QLabel* m_count = nullptr;
     QLabel* m_empty = nullptr;

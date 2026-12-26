@@ -39,6 +39,8 @@ public:
     bool isPinned() const { return m_preferences.pinned; }
     FavoritesBarPreferences snapshotPreferences() const { return currentLayout(); }
     QAction* visibilityAction() const { return m_visibilityAction; }
+    QAction* collapseAction() const { return m_collapseAction; }
+    void setReadingFocus(bool focused);
     void prepareForHostClose();
 
 signals:
@@ -92,6 +94,9 @@ private:
     void handleGesture(int kind, int phase, const QPointF& global);
     void keyboardGeometry(int kind, int key, bool accelerated);
     bool requestedVisible() const;
+    bool requestedCollapsed() const { return m_collapseOverride.value_or(m_preferences.collapsed); }
+    bool paletteVisible() const;
+    void updateExpandButton();
     void setUserVisible(bool visible);
     void syncVisibility();
     int indexOf(const QUuid& id) const;
@@ -117,6 +122,9 @@ private:
     QToolButton* m_crossStart = nullptr;
     QToolButton* m_crossEnd = nullptr;
     QAction* m_visibilityAction = nullptr;
+    QAction* m_collapseAction = nullptr;
+    QPointer<QToolButton> m_expandButton;
+    bool m_readingFocus = false;
     QHash<QUuid, QToolButton*> m_buttons;
     QHash<QUuid, QToolButton*> m_moreButtons;
     QVector<FavoriteTool> m_favorites;
@@ -147,6 +155,7 @@ private:
     const FloatingPlacement& placement() const { return m_horizontal?m_horizontalPlacement:m_verticalPlacement; }
     bool m_noFloatingSpace = false;
     std::optional<bool> m_visibilityOverride;
+    std::optional<bool> m_collapseOverride;
     struct Gesture {
         int kind;
         QPointF origin;

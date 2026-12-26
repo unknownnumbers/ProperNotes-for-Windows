@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "SettingsDialog.h"
+#include "ShortcutEditor.h"
 
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -108,6 +109,11 @@ SettingsDialog::SettingsDialog(const AppPreferenceValues& value, const QString& 
     m_favoritesVisible = new QCheckBox(QStringLiteral("显示收藏工具栏"));
     m_favoritesVisible->setChecked(value.favoritesBar.visible);
     favoritesForm->addRow(m_favoritesVisible);
+    m_favoritesCollapsed = new QCheckBox(QStringLiteral("折叠为页面边缘的展开按钮"));
+    m_favoritesCollapsed->setChecked(value.favoritesBar.collapsed);
+    m_favoritesCollapsed->setEnabled(value.favoritesBar.visible);
+    connect(m_favoritesVisible, &QCheckBox::toggled, m_favoritesCollapsed, &QWidget::setEnabled);
+    favoritesForm->addRow(m_favoritesCollapsed);
     m_favoritesOrientation = new QComboBox;
     m_favoritesOrientation->addItem(QStringLiteral("垂直"),QStringLiteral("vertical"));
     m_favoritesOrientation->addItem(QStringLiteral("水平"),QStringLiteral("horizontal"));
@@ -188,6 +194,33 @@ SettingsDialog::SettingsDialog(const AppPreferenceValues& value, const QString& 
     readingForm->addRow(QStringLiteral("展开页面的预览尺寸"), m_thumbnailSize);
     reading->setEnabled(preferencesWritable);
     readingPage->addWidget(reading);
+    auto* navigation = new QGroupBox(QStringLiteral("画布导航"));
+    auto* navigationForm = new QFormLayout(navigation);
+    const auto choice = [navigationForm](const QString& title, const QString& first, const QString& second, bool active) {
+        auto* combo = new QComboBox;
+        combo->addItems({first, second});
+        combo->setCurrentIndex(active ? 1 : 0);
+        navigationForm->addRow(title, combo);
+        return combo;
+    };
+    m_wheelMode = choice(QStringLiteral("滚轮"), QStringLiteral("滚动页面"), QStringLiteral("缩放页面"), value.canvas.wheelZoom);
+    m_ctrlInverts = new QCheckBox(QStringLiteral("按住 Ctrl 临时切换滚动和缩放"));
+    m_ctrlInverts->setChecked(value.canvas.ctrlInverts);
+    navigationForm->addRow(m_ctrlInverts);
+    m_zoomAnchor = choice(QStringLiteral("滚轮缩放中心"), QStringLiteral("窗口中心"), QStringLiteral("指针位置"), value.canvas.zoomAtPointer);
+    m_middleMode = choice(QStringLiteral("鼠标中键拖动"), QStringLiteral("平移"), QStringLiteral("套索选择"), value.canvas.middleLasso);
+    m_zoomLocked = new QCheckBox(QStringLiteral("锁定正文缩放比例"));
+    m_zoomLocked->setChecked(value.canvas.zoomLocked);
+    m_showAnnotations = new QCheckBox(QStringLiteral("显示批注"));
+    m_showAnnotations->setChecked(value.canvas.showAnnotations);
+    navigationForm->addRow(m_zoomLocked);
+    navigationForm->addRow(m_showAnnotations);
+    auto* navHint = new QLabel(QStringLiteral("Shift + 滚轮左右平移. 展开页面时, Ctrl + 滚轮只调整预览大小. "
+        "隐藏批注时同时隐藏表单外观并暂停批注编辑, 不删除任何内容."));
+    navHint->setWordWrap(true);
+    navigationForm->addRow(navHint);
+    navigation->setEnabled(preferencesWritable);
+    readingPage->addWidget(navigation);
     auto* bookmarks = new QGroupBox(QStringLiteral("目录书签"));
     auto* bookmarkForm = new QFormLayout(bookmarks);
     m_bookmarkZoomPolicy = new QComboBox;
@@ -253,9 +286,6 @@ SettingsDialog::SettingsDialog(const AppPreferenceValues& value, const QString& 
     m_restoreSession->setChecked(true);
     m_restoreSession->setEnabled(false);
     readingPage->addWidget(m_restoreSession);
-    auto* navigationHelp = new QLabel(QStringLiteral("Ctrl + 滚轮缩放正文或展开页面的预览，Shift + 滚轮左右平移正文。适合宽度、页面和高度可从右下视图入口选择。"));
-    navigationHelp->setWordWrap(true);
-    readingPage->addWidget(navigationHelp);
     readingPage->addStretch();
 
     auto* inputPage = addPage(QStringLiteral("笔与输入"));
@@ -267,6 +297,18 @@ SettingsDialog::SettingsDialog(const AppPreferenceValues& value, const QString& 
     auto* inputHelp = new QLabel(QStringLiteral("关闭后，鼠标与手用于浏览、选择正文及框选和移动已有批注。手写笔始终使用当前工具，两指用于平移和缩放。"));
     inputHelp->setWordWrap(true);
     inputForm->addRow(inputHelp);
+    m_inkSmoothing = new QSpinBox;
+    m_inkSmoothing->setRange(0, 100);
+    m_inkSmoothing->setSpecialValueText(QStringLiteral("0 (关闭)"));
+    m_inkSmoothing->setValue(value.canvas.inkSmoothing);
+    inputForm->addRow(QStringLiteral("笔迹平滑度"), m_inkSmoothing);
+    m_inkResponse = new QComboBox;
+    m_inkResponse->addItems({QStringLiteral("按帧合并"), QStringLiteral("立即更新")});
+    m_inkResponse->setCurrentIndex(value.canvas.immediateInk ? 1 : 0);
+    inputForm->addRow(QStringLiteral("书写预览"), m_inkResponse);
+    auto* inkHint = new QLabel(QStringLiteral("平滑度越高, 新笔迹越平稳, 转角也会越圆. 立即更新可减少等待, 绘制长笔迹时可能增加负载. 已有笔迹保持原样."));
+    inkHint->setWordWrap(true);
+    inputForm->addRow(inkHint);
     m_pressureEnabled = new QCheckBox(QStringLiteral("默认笔启用笔压"));
     m_pressureEnabled->setChecked(value.tools.pressureEnabled);
     inputForm->addRow(m_pressureEnabled);
@@ -436,27 +478,9 @@ SettingsDialog::SettingsDialog(const AppPreferenceValues& value, const QString& 
     managerLayout->addWidget(m_restore, 0, Qt::AlignLeft);
     tabs->addTab(manager, QStringLiteral("备份管理"));
     auto* shortcutsPage = addPage(QStringLiteral("快捷键"));
-    auto* shortcuts = new QGroupBox(QStringLiteral("键盘快捷键"));
-    auto* shortcutsForm = new QFormLayout(shortcuts);
-    const QList<QPair<QString, QString>> bindings{
-        {QStringLiteral("打开 PDF"), QStringLiteral("Ctrl + O")},
-        {QStringLiteral("保存"), QStringLiteral("Ctrl + S")},
-        {QStringLiteral("另存为"), QStringLiteral("Ctrl + Shift + S")},
-        {QStringLiteral("撤销"), QStringLiteral("Ctrl + Z")},
-        {QStringLiteral("重做"), QStringLiteral("Ctrl + Y")},
-        {QStringLiteral("搜索正文"), QStringLiteral("Ctrl + F")},
-        {QStringLiteral("剪切／复制／粘贴批注"), QStringLiteral("Ctrl + X / C / V")},
-        {QStringLiteral("切换文档标签"), QStringLiteral("Ctrl + Tab")},
-        {QStringLiteral("关闭当前标签"), QStringLiteral("Ctrl + W")},
-        {QStringLiteral("缩放"), QStringLiteral("Ctrl + 滚轮")},
-        {QStringLiteral("左右平移"), QStringLiteral("Shift + 滚轮")}
-    };
-    for (const auto& binding : bindings) shortcutsForm->addRow(binding.first, new QLabel(binding.second));
-    shortcutsPage->addWidget(shortcuts);
-    auto* shortcutHelp = new QLabel(QStringLiteral("此页列出当前快捷键。自定义快捷键与冲突处理仍在后续待办中。"));
-    shortcutHelp->setWordWrap(true);
-    shortcutsPage->addWidget(shortcutHelp);
-    shortcutsPage->addStretch();
+    m_shortcuts = new ShortcutEditor(value.shortcuts);
+    m_shortcuts->setEnabled(preferencesWritable);
+    shortcutsPage->addWidget(m_shortcuts, 1);
     auto* aboutPage = addPage(QStringLiteral("关于"));
     auto* about = new QLabel(QStringLiteral("ProperNotes for Windows\n版本 %1\n\nPDF 阅读与手写批注\n\n原创代码 GPL-3.0-only\n原创说明 CC BY-SA 4.0\n第三方组件保留各自许可，详见程序目录的版权和许可文件。")
         .arg(QCoreApplication::applicationVersion()));
@@ -537,6 +561,7 @@ SettingsDialog::SettingsDialog(const AppPreferenceValues& value, const QString& 
 AppPreferenceValues SettingsDialog::values() const
 {
     AppPreferenceValues result = m_initial;
+    result.shortcuts = m_shortcuts->overrides();
     result.theme = m_theme->currentData().toString();
     result.sidebarVisible = m_sidebar->isChecked();
     result.sidebarWidth = m_sidebarWidth->value();
@@ -546,6 +571,7 @@ AppPreferenceValues SettingsDialog::values() const
     result.editHistoryHideDelayMs = int(std::lround(m_editHistoryHideDelay->value() * 1000));
     result.zoomControlsHideDelayMs = int(std::lround(m_zoomHideDelay->value() * 1000));
     result.favoritesBar.visible = m_favoritesVisible->isChecked();
+    result.favoritesBar.collapsed = m_favoritesCollapsed->isChecked();
     result.favoritesBar.pinned = m_favoritesPinned->isChecked();
     result.favoritesBar.orientation = m_favoritesOrientation->currentData().toString();
     result.favoritesBar.verticalThickness = m_verticalBarWidth->value();
@@ -553,6 +579,14 @@ AppPreferenceValues SettingsDialog::values() const
     result.favoritesBar.geometry.setWidth(result.favoritesBar.verticalThickness);
     result.favoritesBar.horizontalGeometry.setHeight(result.favoritesBar.horizontalThickness);
     result.tools.layout = m_layoutMode->currentData().toString();
+    result.canvas.wheelZoom = m_wheelMode->currentIndex() == 1;
+    result.canvas.ctrlInverts = m_ctrlInverts->isChecked();
+    result.canvas.zoomAtPointer = m_zoomAnchor->currentIndex() == 1;
+    result.canvas.middleLasso = m_middleMode->currentIndex() == 1;
+    result.canvas.zoomLocked = m_zoomLocked->isChecked();
+    result.canvas.showAnnotations = m_showAnnotations->isChecked();
+    result.canvas.inkSmoothing = m_inkSmoothing->value();
+    result.canvas.immediateInk = m_inkResponse->currentIndex() == 1;
     result.defaultPaperStyle = PaperStyle(m_defaultPaperStyle->currentData().toInt());
     result.bookmarkZoom.useDefault = m_bookmarkZoomPolicy->currentData().toBool();
     result.bookmarkZoom.mode = BookmarkZoomMode(m_bookmarkZoomMode->currentData().toInt());
